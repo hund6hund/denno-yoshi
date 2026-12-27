@@ -1,4 +1,4 @@
-"""python release/build.py   - puts together what is handed to others: build/app, and from it build/denno-yoshi-1.01-setup.exe
+"""python release/build.py   - puts together what is handed to others: build/app, and from it build/denno-yoshi-VERSION-setup.exe and the same as .zip
 Nothing of the reader's own goes in: no papers, translations, places or permissions, and of the glossary only what release/glossary holds.
 Needs viewer/.venv and ner/.venv as in 入れ直す手順.md, build/python (the embeddable Python 3.11.9 from python.org, unpacked) and Inno Setup 6.7.3 in build/inno."""
 import ast, glob, os, re, shutil, subprocess, sys
@@ -65,6 +65,11 @@ def mine():
         if "site-packages" not in d: bad += [os.path.join(d, f) for f in F if who in open(os.path.join(d, f), "rb").read()]
     if bad: sys.exit("not to be handed out: " + ", ".join(bad))
 def setup(*more): subprocess.run([os.path.join(BUILD, "inno", "ISCC.exe"), "/Q", "/DBuild=" + BUILD, *more, os.path.join(HERE, "yoshi.iss")], check=True)
+def packed():
+    """The installer in a zip, as it is handed out"""
+    sys.path.insert(0, ROOT); import where, zipfile
+    n = f"denno-yoshi-{where.VERSION}-setup"
+    with zipfile.ZipFile(os.path.join(BUILD, n + ".zip"), "w", zipfile.ZIP_DEFLATED) as z: z.write(os.path.join(BUILD, n + ".exe"), f"{n}/{n}.exe")
 if __name__ == "__main__":
     if "--setup" not in sys.argv: main()
-    if "--app" not in sys.argv: setup()
+    if "--app" not in sys.argv: setup(); packed()

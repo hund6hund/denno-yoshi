@@ -1,6 +1,6 @@
 ; The installer of 電脳余師. Made by build.py. For the one who runs it only: no administrator is asked.
 ; PLaMo and Surya are not in it: they come from where their makers offer them, and only if they are ticked.
-#define Version "1.01"
+#define Version "1.02"
 #ifndef Build
   #define Build "..\build"
 #endif
@@ -27,7 +27,7 @@ AppMutex=yoshi.reader
 AppName=電脳余師
 AppVersion={#Version}
 AppVerName=電脳余師 {#Version}
-VersionInfoVersion=1.0.1.0
+VersionInfoVersion=1.0.2.0
 PrivilegesRequired=lowest
 DefaultDirName={autopf}\Yoshi
 DisableProgramGroupPage=yes
