@@ -1,10 +1,10 @@
 """What stands above the pages: the menu bar with everything the window can do, and the tool bar with what is used all the time.
 Both show the same actions. An entry is grey while it can do nothing; that is looked up when its menu opens, and undone when it closes, for its key must work in between."""
-import html
+import html, os
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QAction, QKeySequence
 from PySide6.QtWidgets import QComboBox, QDialog, QLabel, QLineEdit, QMenu, QSizePolicy, QTextBrowser, QToolBar, QToolButton, QVBoxLayout, QWidget
-import night, pages, papers, work
+import guide, night, pages, papers, work
 
 
 EDGE = 16  # room at the left and the right end of what stands above and below the pages: at the edge of the screen it is hard to see
@@ -44,7 +44,7 @@ class Bars:
         # the reading of the scan
         self.reread = act("文字認識をやり直す", [], w.letters.start, self.can_reread); spell = act("綴りを選ぶ", [], w.choose_words, lambda: any(x["state"] == "open" for x in w.paper.doc.get("words", [])))
         m = self.menu("文字認識", act("文字認識", [], w.show_reading), spell, self.reread, None); m.actions()[0].setText("文字認識の確認"); self.scan = m.menuAction(); self.mending = None; m.aboutToShow.connect(lambda: self.mend(m))
-        self.menu("ヘルプ", act("印の意味", [], self.marks), act("キーの一覧", [], self.keys), None, act("余師について", [], self.about))
+        self.menu("ヘルプ", act("印の意味", [], self.marks), act("キーの一覧", [], self.keys), *([act("Zoteroと連携", [], self.zotero)] if os.path.exists(guide.XPI) else []), None, act("余師について", [], self.about))
         # what has only a key
         self.only = [("ページへ移る", ["Ctrl+G"], lambda: w.chapter.showPopup() if self.where[1].isVisible() else (w.box.setFocus(), w.box.selectAll())), ("次の検索結果", ["F3"], lambda: w.seek(1)), ("前の検索結果", ["Shift+F3"], lambda: w.seek(-1)), ("最初のページ", ["Home"], lambda: w.jump(1)), ("最後のページ", ["End"], lambda: w.jump(w.paper.count)), ("選択をやめる", ["Esc"], w.leave)]
         self.only = [act(*x) for x in self.only]
@@ -108,5 +108,6 @@ class Bars:
         return rows
     def key(self, a, more=""): t, _, shown = a.text().partition("\t"); return t, "、".join(dict.fromkeys(filter(None, [shown, more] + [k.toString() for k in a.shortcuts()])))
     def keys(self): self.sheet = Sheet(self.w, "キーの一覧", self.list_keys(), (440, 640)); self.sheet.show()
+    def zotero(self): self.sheet = guide.Guide(self.w); self.sheet.show()
     def about(self):
         self.sheet = Sheet(self.w, "余師について", [(pages.where.NAME + " " + pages.where.VERSION, "対訳を通した脱中心化"), ("翻訳", "PLaMo 8B／2B"), ("文字認識", "Surya"), ("組版", "Typst"), ("画面", "Qt（PySide6）、PyMuPDF")], (400, 240)); self.sheet.show()

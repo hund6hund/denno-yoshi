@@ -48,7 +48,7 @@ GPUがない場合はCPUで翻訳するため、時間がかかります。
 
 ### Zoteroと連携する
 
-1. Zoteroの「ツール → プラグイン → 歯車 → ファイルからプラグインをインストール」で、`%LOCALAPPDATA%\Programs\Yoshi\余師で開く.xpi` を選びます。
+1. Zoteroの「ツール → プラグイン → 歯車 → Install Plugin From File…」で、`%LOCALAPPDATA%\Programs\Yoshi\余師で開く.xpi` を選びます。
 2. 線を引く場合は、Zoteroの「設定 → 詳細」で、ほかのアプリケーションとの通信を許可します。
 
 ## 使い方
