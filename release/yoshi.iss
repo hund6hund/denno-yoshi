@@ -8,7 +8,12 @@
   #define From ""
 #endif
 [Setup]
+#ifdef Trial
+; must not touch the one that is installed
+AppId=yoshi-trial
+#else
 AppId={{6B0E2B0C-5B0B-4E0C-9E51-59A5C1A8F1E7}
+#endif
 AppName=電脳余師
 AppVersion={#Version}
 AppVerName=電脳余師 {#Version}
@@ -52,9 +57,11 @@ Name: surya; Description: "文字認識（Surya、オプション）"; ExtraDisk
 Source: "{#Build}\app\*"; DestDir: "{app}"; Excludes: "__pycache__"; Flags: recursesubdirs createallsubdirs ignoreversion; Components: main
 [Tasks]
 Name: desktop; Description: "デスクトップにショートカットを作成する"
+#ifndef Trial
 [Icons]
 Name: "{autoprograms}\電脳余師"; Filename: "{app}\電脳余師.exe"; AppUserModelID: "yoshi.reader"
 Name: "{autodesktop}\電脳余師"; Filename: "{app}\電脳余師.exe"; AppUserModelID: "yoshi.reader"; Tasks: desktop
+#endif
 [Run]
 Filename: "{app}\README.md"; Description: "READMEを開く"; Flags: postinstall shellexec skipifsilent unchecked
 Filename: "{app}\電脳余師.exe"; Description: "電脳余師を開く"; Flags: postinstall nowait skipifsilent
@@ -141,6 +148,6 @@ begin
   if not Python('viewer', 'reader\zotero\build.py "' + ExpandConstant('{app}\余師で開く.xpi') + '"', SW_HIDE) then SuppressibleMsgBox('Zotero用プラグインを作成できませんでした。電脳余師はそのままお使いいただけます。', mbError, MB_OK, IDOK);
   if WizardIsComponentSelected('names') then begin
     WizardForm.StatusLabel.Caption := '人名の候補に必要な部品をインストールしています…';
-    if not Python('ner', '-m pip install --disable-pip-version-check --no-warn-script-location --only-binary :all: -r ner\requirements.txt', SW_SHOWNORMAL) then SuppressibleMsgBox('人名の候補に必要な部品をインストールできませんでした。電脳余師はそのままお使いいただけます。', mbError, MB_OK, IDOK);
+    if not Python('ner', 'have.py ner\requirements.txt', SW_HIDE) and not Python('ner', '-m pip install --disable-pip-version-check --no-warn-script-location --only-binary :all: -r ner\requirements.txt', SW_SHOWNORMAL) then SuppressibleMsgBox('人名の候補に必要な部品をインストールできませんでした。電脳余師はそのままお使いいただけます。', mbError, MB_OK, IDOK);
   end;
 end;

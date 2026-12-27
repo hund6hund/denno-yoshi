@@ -6,7 +6,7 @@ from PySide6.QtCore import QEvent, Qt, QTimer
 from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import QApplication, QDockWidget, QHeaderView, QInputDialog, QLabel, QMainWindow, QMenu, QMessageBox, QPushButton, QSplitter, QTreeWidget, QTreeWidgetItem
 import pages  # knows where the reader is
-import ahead, anew, backup, behind, below, citing, disk, door, found, index, ink, keep, library, match, mend, menus, names, night, paint, papers, pencil, placed, refer, refs, translate, typeset, words, work, zot
+import ahead, anew, backup, behind, below, citing, disk, door, found, guide, index, ink, keep, library, match, mend, menus, names, night, paint, papers, pencil, placed, refer, refs, translate, typeset, words, work, zot
 from sheet import Sheet, read_letters
 HERE = os.path.dirname(os.path.abspath(__file__)); PLACES = pages.where.PLACES
 QApplication.setStyle("windowsvista")  # the plain look of Windows, nothing of our own on it; "windows11" fills a pressed button with the accent colour
@@ -380,7 +380,7 @@ if __name__ == "__main__":
     if door.knock(args[0] if args else "", file): sys.exit()  # already open: that window comes to the front
     ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("yoshi.reader")  # its own place in the taskbar, not that of Python
     app = QApplication(sys.argv); app.setApplicationName(pages.where.NAME); app.setWindowIcon(QIcon(os.path.join(HERE, "yoshi.ico")))
-    w = None
+    guide.once(PLACES); w = None
     while not w:
         try: w = Window(args[0] if args else None, int(args[1]) if len(args) > 1 else None) if pages.names() else None
         except NoPaper as e: QMessageBox.warning(None, pages.where.NAME, str(e))
