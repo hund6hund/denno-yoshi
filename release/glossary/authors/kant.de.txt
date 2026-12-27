@@ -1,0 +1,11 @@
+# kant (de)
+Anschauung => 直観
+Verstand => 悟性
+Erscheinung => 現象
+Vorstellung => 表象
+Willkür => 選択意志
+Maxime => 格率
+intelligibel => 叡智的
+regulativ => 統制的
+konstitutiv => 構成的
+intelligible => 叡智的

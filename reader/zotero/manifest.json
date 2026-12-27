@@ -1,0 +1,16 @@
+{
+  "manifest_version": 2,
+  "name": "余師",
+  "version": "1.7",
+  "description": "対訳を通した脱中心化",
+  "author": "plamo-translate",
+  "icons": {"32": "icons/32.png", "40": "icons/40.png", "48": "icons/48.png", "64": "icons/64.png", "96": "icons/96.png", "128": "icons/128.png"},
+  "applications": {
+    "zotero": {
+      "id": "taiyaku-reader@plamo-translate.local",
+      "update_url": "https://127.0.0.1:18082/no-updates.json",
+      "strict_min_version": "8.0",
+      "strict_max_version": "11.*"
+    }
+  }
+}
