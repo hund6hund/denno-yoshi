@@ -2,7 +2,7 @@
 One JSON line in, one out."""
 import json, os, sys
 HERE = os.path.dirname(os.path.abspath(__file__)); sys.path[:0] = [HERE, os.path.dirname(HERE)]
-import contents, extract, refer, review, translate
+import contents, refer, review, translate
 
 class Stale(Exception): pass
 PAPERS = {}

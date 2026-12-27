@@ -22,6 +22,12 @@ def aligned(L, text, least=1):
     bare = [(k, c) for k, c in enumerate(text) if not c.isspace()]; M = difflib.SequenceMatcher(None, "".join(x[2] for x in L), "".join(c for _, c in bare), autojunk=False).get_matching_blocks()
     return {bare[m.b + j][0]: L[m.a + j] for m in M if m.size >= least for j in range(m.size)}
 
+def lines(L):
+    """L: [(line, a place on it)] -> {line: the whole place}"""
+    out = {}
+    for k, b in L: a = out.get(k, b); out[k] = (min(a[0], b[0]), min(a[1], b[1]), max(a[2], b[2]), max(a[3], b[3]))
+    return out
+
 def sentences(content):
     """All sentences set on the right, those of the notes beside the text too"""
     S = [s for g in content.get("paragraphs") or content.get("body", []) + content.get("notes", []) for s in g["sentences"]]

@@ -1,6 +1,6 @@
 """Lines drawn here are kept in Zotero and nowhere else: read from and written to its local API (Zotero 10 and 11).
 A line goes to the trash of Zotero, never away for good; tags and comments made there stay, since only the changed field is sent."""
-import json, os, queue, threading, urllib.error, urllib.parse, urllib.request
+import json, queue, threading, urllib.error, urllib.parse, urllib.request
 import pages  # knows where the reader is
 import leaf, refer, spots
 from spots import No

@@ -1,6 +1,7 @@
 """Where things lie. ROOT: the program. HOME: what the reader makes (papers, own translations, glossary, places, Zotero's permission).
 In the folder 余師 was made in both are one, as they always were. Where it was installed there is a file named "installed", and HOME is a folder of its own, so that a new version, or taking the program away, never touches it."""
 import os, shutil
+NAME, VERSION = "電脳余師", "1.0"  # the whole name; in Zotero and in the names of folders it is 余師
 ROOT = os.path.dirname(os.path.abspath(__file__)); INSTALLED = os.path.exists(os.path.join(ROOT, "installed"))
 HOME = os.environ.get("YOSHI_HOME") or (os.path.join(os.environ.get("LOCALAPPDATA") or os.path.expanduser("~"), "Yoshi") if INSTALLED else ROOT)
 APART = os.path.normcase(os.path.abspath(HOME)) != os.path.normcase(ROOT)

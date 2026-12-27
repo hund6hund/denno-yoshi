@@ -39,6 +39,7 @@ def cut(parts, a, b, words=False):
 
 def names(): return [os.path.basename(os.path.dirname(f)) for f in glob.glob(os.path.join(READER, "data", "*", "doc.json"))]
 def plain(parts): return "".join(map(text, parts))
+def esc(t): return t.replace("&", "&amp;").replace("<", "&lt;").replace('"', "&quot;")  # to be put into HTML
 def still(f):
     """One look at the files is enough for all of this"""
     @functools.wraps(f)
@@ -112,17 +113,19 @@ class Paper:
         w = self.shares(s); at = lambda l: l["page"] if l["page"] in s["pages"] else next((p for p, (a, b) in w.items() if l["at"] / max(1, len(s["text"])) <= b), n)
         return [l["note"] for l in s["links"] if at(l) == n]
     coming = {}  # {id: letters}: put right by the reader, while the paper is still being read again with them
-    def shown(self, s, hide=()):
+    def shown(self, s):
         """-> state, parts"""
-        if s["id"] not in hide:
-            e = self.store.of(s["id"], self.pattern); d, m = e["draft"], e["mine"]  # looked at once: a translation may come in at any moment
-            if m and m["use"]: return "mine", [m["ja"]]
-            if self.fits(d, s): return "draft", gloss(d["styled"], d["terms"]) if self.small else d["styled"]
+        e = self.store.of(s["id"], self.pattern); d, m = e["draft"], e["mine"]  # looked at once: a translation may come in at any moment
+        if m and m["use"]: return "mine", [m["ja"]]
+        if self.fits(d, s): return "draft", gloss(d["styled"], d["terms"]) if self.small else d["styled"]
         return ("ref" if s["kind"] == "note" and translate.only_reference(s) else "raw"), self.original(s)
     def said(self, s):
         """The words shown() shows, and nothing else of it: for looking through a whole book"""
         e = self.store.make(s["id"], self.pattern, doubts=False); d, m = e["draft"], e["mine"]
         return m["ja"] if m and m["use"] else plain(d["styled"]) if self.fits(d, s) else plain(self.original(s))
+    def paragraph(self, s):
+        """The sentences that stand in one paragraph with this one, and are of its kind"""
+        return [x for x in self.doc["sentences"] if x["par"] == s["par"] and x["kind"] == s["kind"]]
     def original(self, s): return [self.coming[s["id"]]] if s["id"] in self.coming else printed(s["text"], s.get("em", []))
     def state(self, s):
         """What shown() shows, without making it: for asking about a whole book"""
@@ -167,25 +170,25 @@ class Paper:
         """{number: (what is added, the translation with it)} for a sentence that gives somebody's view while its draft does not say so"""
         verb, told, _ = self.marks(s)
         if not verb or told: return {}
-        ja = ja or plain(self.shown(s)[1]); spell = self.store.persons()[0]; names = [spell[n] for n, _ in self.holders(s) if spell.get(n)]
+        ja = ja or self.said(s); spell = self.store.persons()[0]; names = [spell[n] for n, _ in self.holders(s) if spell.get(n)]
         return {k: (t, new) for k, (t, new) in enumerate((("〜という。", indirect.report(ja, "という")), ("〜とされる。", indirect.report(ja, "とされる")), *(("{name}によれば、〜".format(name=n), f"{n}によれば、{ja}") for n in names))) if new}
     def holders(self, s): return indirect.holders(self.at[s["id"]], self.doc["sentences"], self.known(), self.store.full)
-    def one(self, s, hide=()):
-        state, parts = self.shown(s, hide); verb, told, he = self.marks(s) if s["id"] not in hide else (None, True, None)
-        return dict(id=s["id"], state=state, view="" if not verb else "説" if told else "説？", he=bool(he), warn=state in ("draft", "mine") and s["id"] not in hide and bool(self.warn(s)), parts=parts, doubt=bool(s["doubt"]) and not s["checked"], across=self.labels(s) if len(s["pages"]) > 1 else None, notes=[], numbers=[])
+    def one(self, s):
+        state, parts = self.shown(s); verb, told, he = self.marks(s)
+        return dict(id=s["id"], state=state, view="" if not verb else "説" if told else "説？", he=bool(he), warn=state in ("draft", "mine") and bool(self.warn(s)), parts=parts, doubt=bool(s["doubt"]) and not s["checked"], across=self.labels(s) if len(s["pages"]) > 1 else None, notes=[], numbers=[])
 
     @still
-    def alone(self, n, hide=()):
+    def alone(self, n):
         """For page.typ: a sentence stands whole on the page where it begins, its notes beside it wherever they are printed."""
         groups, rest = [], []
         def note(par):
-            S = self.notes[par]; p = S[0]["pages"][0]; return dict(n=S[0]["note"] or "*", sentences=[self.one(s, hide) for s in S], label=None if p == n else self.label(p))
+            S = self.notes[par]; p = S[0]["pages"][0]; return dict(n=S[0]["note"] or "*", sentences=[self.one(s) for s in S], label=None if p == n else self.label(p))
         for s in self.on.get(n, []):
             end = s.get("endnote"); lead = s["pages"][0] < n
             if s["kind"] == "note" and not end:
                 if s["par"] not in self.home and s is self.notes[s["par"]][0] and not lead: rest.append(note(s["par"]))
                 continue
-            x = self.one(s, hide)
+            x = self.one(s)
             if lead: x.update(state="lead", warn=False, parts=[f"〔{self.labels(s)}〕"], across=None, doubt=False)
             else:
                 for l in s["links"] if s["kind"] != "note" else ():
@@ -206,11 +209,11 @@ class Paper:
         return dict(place=(self.doc["pages"][n - 1].get("head") or "") if self.epub and self.numbered(n) else "ページ不明" if self.epub else f"PDF {n}", page=n, label=self.label(n), language=self.doc["language"], small=self.small, paragraphs=groups)
 
     @still
-    def facing(self, n, size, hide=()):
+    def facing(self, n, size):
         """For facing.typ: every paragraph and note with its place in the original. size: (width, height) of the original page"""
         groups = []
         for s in self.on.get(n, []):
-            x = self.one(s, hide); a, b = self.shares(s).get(n, (0, 1)); note = s["kind"] == "note"; key = (s["par"], s["kind"])
+            x = self.one(s); a, b = self.shares(s).get(n, (0, 1)); note = s["kind"] == "note"; key = (s["par"], s["kind"])
             g = next((g for g in groups if g["key"] == key), None)  # a note may stand between two sentences of one paragraph
             begins = s["first"] and s["pages"][0] == n
             if not g: groups.append(dict(key=key, kind=s["kind"], foot=note and not s.get("endnote"), first=begins, n=(s["note"] or "*") if note and begins else None, sentences=[], rects=[])); g = groups[-1]

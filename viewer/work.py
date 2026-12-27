@@ -1,8 +1,8 @@
 """Translating from the window: the queue and its automatic feeding, PLaMo's start, and the dialogs for words kept in the original."""
-import collections, ctypes, html, os, re, socket, struct, subprocess, time, unicodedata
+import collections, ctypes, glob, html, os, re, socket, struct, subprocess, time, unicodedata
 from PySide6.QtCore import QObject, Qt, QTimer, Signal
-from PySide6.QtWidgets import QAbstractItemView, QCheckBox, QComboBox, QDialog, QFormLayout, QHBoxLayout, QHeaderView, QInputDialog, QLabel, QListWidget, QListWidgetItem, QLineEdit, QPushButton, QTabBar, QTableWidget, QTableWidgetItem, QTextBrowser, QTreeWidget, QTreeWidgetItem, QVBoxLayout
-import keep, names, night, pages, refer, terms, translate
+from PySide6.QtWidgets import QAbstractItemView, QCheckBox, QComboBox, QDialog, QFormLayout, QHBoxLayout, QHeaderView, QLabel, QListWidget, QListWidgetItem, QLineEdit, QPushButton, QTabBar, QTableWidget, QTableWidgetItem, QTreeWidget, QTreeWidgetItem, QVBoxLayout
+import keep, names, pages, refer, terms, translate, where
 
 def answers(port):
     """Is there a program behind this port? Windows has a list of them. To knock where nobody is takes it the full fifth of a second, and that is asked again and again while something is translated."""
@@ -14,6 +14,11 @@ def answers(port):
 def minutes(P, ids, engine=None):
     t = sum(3 if (engine or P.store.drafts.get(i, {}).get("engine")) == translate.LIGHT else 8 for i in ids); n = -(-t // 60)
     return "" if t <= 56 else "（約{n}分）".format(n=n) if n < 90 else "（約{h}時間{n}分）".format(h=(n + 5) // 60, n=(n + 5) % 60 // 10 * 10)
+
+def lacking(engine):
+    """-> what to say where this model was not installed with the program"""
+    size = "2B" if engine == translate.LIGHT else "8B"
+    if where.INSTALLED and not glob.glob(os.path.join(glob.escape(pages.ROOT), "models", f"plamo*-{size}-*.gguf")): return f"{size}のモデルが入っていません"
 
 class Work(QObject):
     said = Signal(str)
@@ -37,6 +42,7 @@ class Work(QObject):
         L = [s for s in P.doc["sentences"] if s["pages"][-1] >= n and s["kind"] not in ("literature", "figure") and P.lacks(s, self.worker.engine)]
         return [s["id"] for s in sorted(L, key=lambda s: (s["pages"][0], 1) if s["kind"] == "note" or s.get("par") is None else (first[s["par"], s["kind"]], 0))]
     def through(self):
+        if no := lacking(self.worker.engine): return self.said.emit(no)
         n = self.w.n; ids = self.rest(n); time = minutes(self.w.paper, ids, self.worker.engine)
         if not ids: return self.said.emit("最後まで翻訳済みです")
         if not time: return self.begin(n)
@@ -55,6 +61,7 @@ class Work(QObject):
         """What is in view, then the page after it, their notes, and the two pages after that"""
         w, P = self.w, self.w.paper
         if not self.auto or w.isMinimized() or w.behind.on or P.doc["language"] == "ja": return
+        if no := lacking(self.worker.engine): return self.said.emit(no)
         seen = w.right.top(); L = [s for n in (w.n, w.n + 1) for s in P.on.get(n, []) if n == w.n or s["pages"][0] == n]; L = [s for s in L if P.lacks(s, self.worker.engine)]
         text, notes = [s["id"] for s in L if s["kind"] != "note"], [s["id"] for s in L if s["kind"] == "note"]
         if not w.facing:  # notes printed at the end of the book stand beside the text here
@@ -68,6 +75,7 @@ class Work(QObject):
         self.worker.use(engine)
         if self.auto: self.settle.start()
     def ask(self, ids, force=False, engine=None, anew=False):
+        if no := lacking(engine or self.worker.engine): self.said.emit(no); return 0
         n = self.worker.add(self.w.paper.store, self.w.paper.doc, ids, force, engine=engine, anew=anew); self.was = self.was or n > 0; self.w.watch.start(400); return n
     def set_auto(self, on):
         self.auto = on; self.w.places["auto"] = on; self.w.save.start()
@@ -275,7 +283,7 @@ class Names(QDialog):
         w, S, tab = self.name(), self.w.paper.store, self.tabs.currentIndex(); [b.setEnabled(bool(w)) for b in (self.yes, self.no, self.scope)]; self.gone.setEnabled(bool(w) and (tab == self.ALL or S.added(w))); self.scope.setCurrentIndex(int(bool(w) and not self.everywhere(w)))
         link = lambda t: f'<a href="{t}">{t}</a>'
         if w and tab == self.NEW:
-            s = next((t for t in S.texts if names.find(t, [w], S.full)), ""); at = max(0, s.find(w) - 70); esc = lambda t: t.replace("&", "&amp;").replace("<", "&lt;")
+            s = next((t for t in S.texts if names.find(t, [w], S.full)), ""); at = max(0, s.find(w) - 70); esc = pages.esc
             return self.other.setText(("…" if at else "") + esc(s[at:at + 220]).replace(esc(w), f"<b>{esc(w)}</b>") + ("…" if at + 220 < len(s) else ""))
         if w and tab == self.LIST and w in S.unsure: return self.other.setText("　".join(map(link, S.unsure[w])))
         c = self.found.get(w, {}) if tab == self.LIST else {}; self.other.setText("下訳での表記：" + "　".join(f"{link(t)} {n}" for t, n in sorted(c.items(), key=lambda x: -x[1])) if c else "")

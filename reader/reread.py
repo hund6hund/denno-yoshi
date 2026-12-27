@@ -5,12 +5,16 @@ reading.json next to doc.json keeps what Surya read, page by page."""
 import atexit, base64, ctypes, difflib, html, http.client, json, os, re, subprocess, sys, time, unicodedata
 HERE = os.path.dirname(os.path.abspath(__file__)); ROOT = os.path.dirname(HERE)
 sys.path.insert(0, ROOT)
+import pymupdf
 from repair import load_words
 import disk, slips
-try: WORDS = load_words()
-except OSError: WORDS = {}
+WORDS = load_words()
 MODEL, PORT, NAME = os.path.join(ROOT, "models", "surya"), 18090, "Surya 2.5"
 PROMPT = "OCR this image to HTML. Each block is a div with data-label and data-bbox (x0 y0 x1 y1, normalized 0-1000)."
+
+def scan(pdf):
+    """Most pages are pictures"""
+    return sum(any(pymupdf.Rect(m["bbox"]).get_area() > .7 * abs(p.rect.get_area()) for m in p.get_image_info()) for p in pdf) > len(pdf) * .6
 
 # ---------- 1. comparing ----------
 QUOTES, DASHES = "»«›‹„“”‚‘’'\"<>´`", "-–—‐‑\u00ad¬"
@@ -155,8 +159,7 @@ def apply(pages, folder, edits, sha, right=()):
             if not near: continue  # the line was nothing but dirt
             w["box"] = [round(v, 1) for v in (span[0], row["y0"], span[1], row["y1"])]
             w["_at"] = (p, near[0], near[1]); out.append(w)
-        rows[:] = [r for r in rows if r["chars"]]
-        for r in rows: r["text"] = "".join(c[0] for c in r["chars"]); r["x0"], r["x1"] = r["chars"][0][1], r["chars"][-1][2]
+        again(rows)
     return written(pages, [*right, *edits], out[::-1]), dict(pages=len(read), poor=poor)
 
 BLANK = " -\u00ad¬"  # repairs drop these, so places inside a sentence are counted without them
@@ -210,6 +213,11 @@ def righted(sents, right, edits):
         for s in sents:
             if e["page"] in s["pages"] and e["text"] in s["text"]: s["doubt"] = [d for d in s["doubt"] if not ((m := slips.DOUBT.fullmatch(d)) and m[1] in e["text"])]
 
+def again(rows):
+    """Letters of these lines were changed: their text and their ends follow, and empty lines go"""
+    rows[:] = [r for r in rows if r["chars"]]
+    for r in rows: r["text"] = "".join(c[0] for c in r["chars"]); r["x0"], r["x1"] = r["chars"][0][1], r["chars"][-1][2]
+
 def written(pages, edits, words):
     """Letters the reader has written anew, one correction after the other: each was made on what the last one left. -> the differences that are still a question"""
     mine = [e for e in edits if e["op"] == "letters"]; done = set()
@@ -223,8 +231,7 @@ def written(pages, edits, words):
         else:
             refs = [gap(refs[k - 1], refs[k + 1]) if r is None else r for k, r in enumerate(refs)]; e["lost"] = False; done |= {(p, round(y, 1), x) for p, x, y in e["at"]}; put(dict(refs=refs, before=None), e["text"])
     for p in {e["page"] for e in mine} | {p for e in mine for p, *_ in e["at"]}:
-        rows = pages.get(p, []); rows[:] = [r for r in rows if r["chars"]]
-        for r in rows: r["text"] = "".join(c[0] for c in r["chars"]); r["x0"], r["x1"] = r["chars"][0][1], r["chars"][-1][2]
+        again(pages.get(p, []))
     return [w for w in words if not any(w["page"] == p and abs(w["y"] - y) < .2 and w["box"][0] - .1 <= x <= w["box"][2] + .1 for p, y, x in done)]
 
 def attach(words, sents):
@@ -297,6 +304,5 @@ class Job:
                         png = self.draw(n); text, ok = ask(png)
                         if not ok: text, ok = ask(png, .2)  # ran on without an end: once more
                         pages[str(n)] = dict(text=text, ok=ok); path = os.path.join(folder, "reading.json")
-                        with open(path + ".tmp", "w", encoding="utf-8") as f: json.dump(dict(model=NAME, sha256=sha, pages=pages), f, ensure_ascii=False)
-                        disk.replace(path + ".tmp", path); self.done += 1
+                        disk.write(path, json.dumps(dict(model=NAME, sha256=sha, pages=pages), ensure_ascii=False)); self.done += 1
         except Exception as e: self.error = f"文字認識が止まりました：{e}"

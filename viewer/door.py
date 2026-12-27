@@ -51,7 +51,7 @@ class Files(QObject):
         if "paper" in a: self.ask = None; return self.show(a["paper"])
         if "ask" in a: self.ask = path, a["ask"]
         if not self.ask or self.ask[0] != path: return
-        x = self.ask[1]; which, yes = QInputDialog.getText(self.window, "余師", "\n".join(filter(None, (a.get("say"), "読む範囲（全{n}枚）".format(n=x["total"])))), text=x["last"]); self.say("")
+        x = self.ask[1]; which, yes = QInputDialog.getText(self.window, pages.where.NAME, "\n".join(filter(None, (a.get("say"), "読む範囲（全{n}枚）".format(n=x["total"])))), text=x["last"]); self.say("")
         if yes and which.strip(): self.ask = path, {**x, "last": which.strip()}; self.open(path, which.strip())
         else: self.ask = None
 
@@ -88,7 +88,7 @@ class Door(QObject):
 class First(QLabel):
     """No paper yet, on a new computer: waits for the first one, from Zotero or a file. -> its name, or None if this was closed"""
     def __init__(self):
-        words = "Zoteroから論文を開くか、ここにPDFかEPUBを落としてください"; super().__init__(words); self.setWordWrap(True); self.setAlignment(Qt.AlignCenter); self.resize(420, 140)
+        words = "Zoteroから論文を開くか、ここにPDFかEPUBを落としてください"; super().__init__(words); self.setWindowTitle(pages.where.NAME); self.setWordWrap(True); self.setAlignment(Qt.AlignCenter); self.resize(420, 140)
         self.paper, self.got, self.loop, self.door = SimpleNamespace(name=None), None, QEventLoop(), Door(self, lambda t: self.setText(t or words))
     def ask(self, file=""): self.show(); file and self.door.files.open(file); self.loop.exec(); self.door.shut(); self.hide(); return self.got
     def open(self, name): self.got = name; self.loop.quit()

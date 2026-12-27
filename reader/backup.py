@@ -91,12 +91,12 @@ def mirror_code(there, place=PLACE):
     if os.path.exists(f) and not (os.path.exists(g) and os.path.getsize(f) == os.path.getsize(g) and heads(f) == heads(g)): put(content(f), there, CODE)
 TURN = threading.Lock()
 def both():
-    """-> True, or False if Google Drive could not be reached; an error of the first copy is raised"""
+    """-> True, or False if Google Drive should have been there and could not be reached; an error of the first copy is raised"""
     with TURN:
         run(); code()
         try:
             there = drive()
             if there: mirror(there); mirror_code(there)
-            return bool(there)
+            return bool(there) or where.APART  # there it is the reader's choice
         except OSError: return False
 if __name__ == "__main__": print("Google Drive:", both(), last())

@@ -1,6 +1,7 @@
 """The window is closed while something is being translated or read: the program goes on out of sight, and ends when that is done.
 It shows itself by its icon at the clock. Every sentence and every page is kept as it comes, so nothing is lost if the computer is shut down meanwhile."""
 import time
+import pages
 from PySide6.QtCore import QObject, QTimer
 from PySide6.QtWidgets import QApplication, QDialog, QMenu, QSystemTrayIcon
 
@@ -24,7 +25,7 @@ class Behind(QObject):
     def look(self):
         w = self.w; now = w.work.left(), len(w.work.worker.owed), w.letters.done, len(w.mend.asked)
         if now != self.seen: self.seen, self.since = now, time.monotonic()
-        text = w.letters.text() or w.work.tell(); self.icon.setToolTip("余師" + ("　" + text if text else ""))
+        text = w.letters.text() or w.work.tell(); self.icon.setToolTip(pages.where.NAME + ("　" + text if text else ""))
         if not self.busy() or time.monotonic() - self.since > self.STILL: self.finish()
     def end(self):
         """The window is there again"""

@@ -1,7 +1,7 @@
 """Which book a reference in a note means: "Habermas, Faktizität und Geltung, aaO. (FN 15), S. 228" -> the full title given in note 15.
 Only what is certain is given; where two books are possible there is no answer.  shelf(): the same book among the items of Zotero; choices(): what it may be.
 Works: what the reader has said about a book, for all papers: which item it is, and which one is the original of a translation."""
-import difflib, functools, json, os, pickle, re, threading, unicodedata
+import difflib, functools, json, os, pickle, re, unicodedata
 import cite, disk
 RULES = ["read with"] + [os.stat(os.path.join(os.path.dirname(os.path.abspath(__file__)), n)).st_mtime_ns for n in ("refer.py", "cite.py")]  # as they were when this program started: one that is still open after a change must not pass its reading off as the new one
 
@@ -266,14 +266,7 @@ def kept(folder, doc=None):
         with open(d, encoding="utf-8") as h: doc = json.load(h)
     out = read(doc)
     for x in [y for L in out.values() for *_, r in L for y in (r, r.found, r.host) if y is not None]: [x.__dict__.pop(k, None) for k in ("L", "said", "k", "at", "n")]  # only needed while reading
-    part = f"{f}.{os.getpid()}-{threading.get_ident()}"
-    try:
-        with open(part, "wb") as h: pickle.dump((stamp, out), h)
-        os.replace(part, f)
-    except OSError:
-        try: os.remove(part)
-        except OSError: pass
-    return out
+    disk.keep(f, pickle.dumps((stamp, out))); return out
 
 def cited(r):
     """The pages a reference names, as they are printed: the one that is meant ("hier S. 626"), otherwise the first of every stretch"""
@@ -366,5 +359,4 @@ class Works:
         """key None: forget it"""
         self.read(); self.bad and disk.aside(self.path); D = self.d.setdefault(what, {}); D.pop(self.name(r), None)
         if key is not None: D[self.name(r)] = key
-        with open(self.path + ".tmp", "w", encoding="utf-8") as f: json.dump(self.d, f, ensure_ascii=False, indent=1)
-        disk.replace(self.path + ".tmp", self.path)
+        disk.write(self.path, json.dumps(self.d, ensure_ascii=False, indent=1))

@@ -3,14 +3,14 @@ The word itself in all its forms comes first; compounds are only counted until t
 What is no word yet ("repräsent") gives the words it is in, to choose from. Japanese is looked for in the translations."""
 import collections, re
 from bisect import bisect_right
-from PySide6.QtCore import Qt, QTimer
+from PySide6.QtCore import QTimer
 from PySide6.QtGui import QCursor
 from PySide6.QtWidgets import QDockWidget, QTextBrowser, QToolTip
 import keep, night, uses
+from pages import esc
 
 WORD, KANA = re.compile(r"[^\W\d_]+(?:-[^\W\d_]+)*"), re.compile(r"[ぁ-んァ-ヶ一-龥]")
 MANY = 60  # so many places are not read as a row of numbers: they are put under the parts of the paper
-esc = lambda t: t.replace("&", "&amp;").replace("<", "&lt;").replace('"', "&quot;")
 short = lambda t: t if len(t) < 31 else t[:29].rstrip() + "…"
 
 class Texts:
@@ -103,7 +103,7 @@ class Index(QDockWidget):
         return "…" * (x > 0) + esc(t[x:a]) + f"<b>{esc(t[a:b])}</b>" + esc(t[b:y]).rstrip() + "…" * (y < len(t))
     def numbers(self, key, hits, L=None):
         """A row of pages, each a link; the places on the one that was chosen stand below it"""
-        P, out = self.w.paper, []; R = L if L is not None else rows(P, hits, self.of.ja); self.lists[key] = hits, R; a = lambda to, t: f'<a href="{to}" style="color:{night.ink()}; text-decoration:none">{t}</a>'
+        P, out = self.w.paper, []; R = L if L is not None else rows(P, hits, self.of.ja); self.lists[key] = hits, R; a = night.link
         text = ", ".join(a(f"p{key}:{j}", f"<b>{t}</b>" if bold else f"<u>{t}</u>" if self.open == (key, j) else t) for j, (t, bold, _) in enumerate(R)); more = ""
         if self.open and self.open[0] == key and self.open[1] < len(R):
             t, _, K = R[self.open[1]]; more = "".join(f'<p style="margin-left:16px; margin-top:3px; margin-bottom:3px">' + a(f"h{key}:{k}", f'<span style="font-size:10pt">{name(P, page(P, hits[k][0], hits[k][1], len(P.said(hits[k][0])) if self.of.ja else len(hits[k][0]["text"])))}　{self.context(*hits[k])}</span>') + "</p>" for k in K)
@@ -118,11 +118,11 @@ class Index(QDockWidget):
             x = f"{key}.{g}"; out.append(f'<p style="margin-left:12px; margin-top:2px; margin-bottom:2px">' + self.fold(x, esc(short(C[g][1]) if g >= 0 else "（冒頭）"), len(G[g])) + "</p>")
             if x in self.unfolded: out.append(self.numbers(x, G[g]))
         return "".join(out)
-    def fold(self, x, t, n): return f'<a href="+{x}" style="color:{night.ink()}; text-decoration:none">{"▾" if x in self.unfolded else "▸"} {t}　{n}</a>'
+    def fold(self, x, t, n): return night.link("+" + x, f'{"▾" if x in self.unfolded else "▸"} {t}　{n}')
     def fill_list(self, top=False):
         E, out = self.of, []; self.lists = {}
         if E.words:
-            shown = E.words[:300]; out = [f'<p style="margin-top:2px; margin-bottom:2px"><a href="w{esc(w)}" style="color:{night.ink()}; text-decoration:none">{esc(w)}</a>　{n}</p>' for w, n in shown] + ["<p>…</p>"] * (len(shown) < len(E.words))
+            shown = E.words[:300]; out = [f'<p style="margin-top:2px; margin-bottom:2px">{night.link("w" + esc(w), esc(w))}　{n}</p>' for w, n in shown] + ["<p>…</p>"] * (len(shown) < len(E.words))
         elif E.word:
             out.append(f'<p style="margin-bottom:4px"><b>{esc(E.word)}</b>　{len(E.hits)}' + ("　　" + self.fold("m", "複合語", sum(map(len, E.more.values()))) if E.more else "") + "</p>")  # beside the word, where it is seen however long the list is
             if "m" in self.unfolded:

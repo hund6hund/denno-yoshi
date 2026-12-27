@@ -12,8 +12,7 @@ DE_SUFFIX = "(?:e|en|em|er|es|n|s|ns|se|sen|ern)?"
 FUNCTION_WORDS = ("is|are|was|were|as|and|or|but|in|of|to|from|has|have|had|can|must|may|that|which|"
                   "with|by|for|on|at|does|cannot|itself|not|into|within|beyond|through|then|than")
 
-try: WORDS = load_words()
-except OSError: WORDS = {}  # words.tsv missing: translate without repairing
+WORDS = load_words()
 
 GLOSSARY = where.glossary()
 # glossary/authors/common.*.txt always applies; the others only when the author is named
@@ -63,6 +62,11 @@ def _word_pattern(word, lang):
     if w.endswith("ies"): return re.escape(w[:-3]) + "(?:y|ies)"
     return re.escape(w) + ("" if w.endswith("s") else "s?")
 
+def term_pattern(src, l):
+    """-> (how this word of the glossary is looked for in a folded text, flags)"""
+    words = src.split(); exact = any(len(w) <= 4 and w[:1].isupper() for w in words) and len(words) < 3 and src != "alter Ego"
+    return r"(?<!\w)" + r"\s+".join(word_pattern(w, l) for w in words) + r"(?!\w)", 0 if exact else re.I
+
 def select(text, about="", lang=None, authors=None):  # the reader fixes language and authors for a whole paper
     folded, lang = fold(text), lang or detect(text)
     terms = []
@@ -72,13 +76,11 @@ def select(text, about="", lang=None, authors=None):  # the reader fixes languag
         terms += [(s, t, l) for s, t in special] + [(s, t, l) for s, t in load(l) if s.lower() not in own]
     used, out = [], {}
     for src, dst, l in sorted(terms, key=lambda x: -len(x[0])):
-        words = src.split()
-        pat = r"(?<!\w)" + r"\s+".join(word_pattern(w, l) for w in words) + r"(?!\w)"
+        pat, flags = term_pattern(src, l)
         if src.lower().startswith("the "):  # "the social", but not "the social order"
             pat += rf"(?=\s*(?:$|[^\w\s])|\s+(?:{FUNCTION_WORDS})\b)"
-        exact = any(len(w) <= 4 and w[:1].isupper() for w in words) and len(words) < 3 and src != "alter Ego"
-        for m in re.finditer(pat, folded, 0 if exact else re.I):
-            if l == "de" and len(words) == 1 and src[0].isupper() and not m[0][0].isupper(): continue
+        for m in re.finditer(pat, folded, flags):
+            if l == "de" and len(src.split()) == 1 and src[0].isupper() and not m[0][0].isupper(): continue
             if any(a < m.end() and m.start() < b for a, b in used): continue
             used.append(m.span())
             out.setdefault(re.sub(r"\s+", " ", text[m.start():m.end()]), dst)
@@ -108,6 +110,17 @@ def rewrite(raw):
         print("glossary left unchanged:", ascii(e), flush=True)
         return raw
 
+def preset():
+    """models.ini, or where not every model was installed a copy of it with those that are there"""
+    path = os.path.join(HERE, "models.ini"); have = lambda f: os.path.exists(os.path.join(HERE, f))
+    with open(path, encoding="utf-8") as f: head, *parts = re.split(r"^(?=\[)", f.read(), flags=re.M)
+    ok = [p for p in parts if all(have(m.strip()) for m in re.findall(r"^(?:model|spec-draft-model)\s*=(.*)$", p, re.M))]
+    if ok == parts: return path
+    if not any(re.search(r"^model\s*=", p, re.M) for p in ok): sys.exit("No PLaMo model is installed.")
+    path = os.path.join(where.HOME, "models.ini")
+    with open(path, "w", encoding="utf-8") as f: f.write(head + "".join(ok))
+    return path
+
 class Proxy(BaseHTTPRequestHandler):
     def forward(self, data=None):
         conn = http.client.HTTPConnection("127.0.0.1", LLAMA_PORT, timeout=600)
@@ -136,9 +149,9 @@ class Proxy(BaseHTTPRequestHandler):
     def log_message(self, *a): pass
 
 if __name__ == "__main__":
-    server = ThreadingHTTPServer(("127.0.0.1", PORT), Proxy)
+    models = preset(); server = ThreadingHTTPServer(("127.0.0.1", PORT), Proxy)
     llama = subprocess.Popen([os.path.join(HERE, "llama.cpp", "llama-server.exe"), "--models-preset",
-        os.path.join(HERE, "models.ini"), "--models-max", "1", "--host", "127.0.0.1", "--port", str(LLAMA_PORT)], cwd=HERE)
+        models, "--models-max", "1", "--host", "127.0.0.1", "--port", str(LLAMA_PORT)], cwd=HERE)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     try: sys.exit(llama.wait())
     except KeyboardInterrupt: pass

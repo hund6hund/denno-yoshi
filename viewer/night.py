@@ -7,6 +7,7 @@ INK, PAPER, WINDOW, FIELD = "#d2cec6", "#1c1c1c", "#2b2b2b", "#202020"  # neithe
 
 def colour(day, dark): return QColor(dark if on else day)
 def ink(): return INK if on else "#000"
+def link(to, t): return f'<a href="{to}" style="color:{ink()}; text-decoration:none">{t}</a>'  # t: HTML; it looks like the text around it
 def pale(): return 142 if on else 90  # the grey of what is not translated yet; at night tint() makes it darker again
 def tint(p, thin=True):
     """The picture of a page: black becomes the light letters, white the dark paper, everything between lies between.

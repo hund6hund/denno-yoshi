@@ -7,8 +7,7 @@ def clean(t): return " ".join(re.sub(r"[\r\n\t]+", " ", t.replace("=>", " ")).ls
 
 def pattern(src, lang):
     """The places plamo_server.select would find for this word"""
-    words = src.split(); exact = any(len(w) <= 4 and w[:1].isupper() for w in words) and len(words) < 3 and src != "alter Ego"
-    return re.compile(r"(?<!\w)" + r"\s+".join(plamo_server.word_pattern(w, lang) for w in words) + r"(?!\w)", 0 if exact else re.I)
+    return re.compile(*plamo_server.term_pattern(src, lang))
 def places(text, src, lang, pat=None):
     return [m.span() for m in (pat or pattern(src, lang)).finditer(plamo_server.fold(text)) if not (lang == "de" and " " not in src and src[0].isupper() and not m[0][0].isupper())]
 
@@ -30,9 +29,7 @@ def entry(word, lang, authors):
             if src.lower() == word.lower(): return path, k, src, dst
             if near is None and src and [(0, len(word))] == places(word, src, lang): near = path, k, src, dst
     return near
-def save(path, L):
-    with open(path + ".tmp", "w", encoding="utf-8", newline="") as f: f.write("".join(L))
-    disk.replace(path + ".tmp", path)
+def save(path, L): disk.write(path, "".join(L), "")
 def put(word, ja, lang, authors):
     """A word that is listed gets the new translation where it stands; a new one goes to the end of the general list. -> the word as it is listed"""
     word, ja = clean(word), clean(ja)

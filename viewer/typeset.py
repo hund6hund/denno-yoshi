@@ -1,8 +1,9 @@
 """Right-hand pages: sentences -> Typst -> PDF bytes, and where every sentence lies on them."""
 import json, os, re, threading, typst
 from PySide6.QtCore import QObject, Signal
-import ahead, night
+import ahead, night, pages
 HERE = os.path.dirname(os.path.abspath(__file__))
+PACKAGES = os.path.join(pages.ROOT, "packages"); PACKAGES = PACKAGES if os.path.isdir(PACKAGES) else None  # they come along where 余師 was installed; elsewhere Typst fetches them once
 FONTS = typst.Fonts().families()
 PT = lambda s: float(s[:-2])  # "12.3pt"
 
@@ -11,7 +12,7 @@ def height(pdf): x = re.search(rb"/MediaBox\s*\[([^\]]*)\]", pdf)[1].split(); re
 class Setter(QObject):
     """Keeps one compiler: fonts and the package are read once. What was set lately is kept, and a page can be set while the window goes on (Typst lets the other threads run)."""
     ready = Signal(object)
-    def __init__(self, design): super().__init__(); self.c = typst.Compiler(os.path.join(HERE, design), root=HERE); self.kept, self.busy, self.turn, self.now, self.later, self.thread = ahead.Kept(16), threading.Lock(), threading.Condition(), None, [], None
+    def __init__(self, design): super().__init__(); self.c = typst.Compiler(os.path.join(HERE, design), root=HERE, package_path=PACKAGES); self.kept, self.busy, self.turn, self.now, self.later, self.thread = ahead.Kept(16), threading.Lock(), threading.Condition(), None, [], None
     def key(self, page): return json.dumps({**page, "marks": dict(mine="私訳", doubt="？", warn="訳？", he="人称？"), "pale": night.pale(), "fonts": FONTS}, ensure_ascii=False)
     def look(self, key):
         with self.turn: return self.kept.get(key, None) if key in self.kept else None

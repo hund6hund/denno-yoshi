@@ -1,7 +1,7 @@
 """The reading of the open paper was changed (a correction, another program): a book takes seconds to be read, so it is read beside the window and put in its place when it is there. Until then the paper stays as it was."""
-import gc, os, subprocess, sys, threading
+import gc, subprocess, sys, threading
 from PySide6.QtCore import QObject, Signal
-import contents, pages
+import contents
 
 class Anew(QObject):
     ready = Signal(object, object)

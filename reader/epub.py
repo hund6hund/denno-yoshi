@@ -6,7 +6,7 @@ What a PDF makes one guess stands in the file: paragraphs, headings, italics, no
 pages of the printed book begin. An EPUB has no pages of its own, so the left side is set here (original.pdf), one sheet for every page of the
 printed book; from there on the window needs to know nothing of EPUBs. A book without such numbers is cut between two sentences, and its pages have none.
 s["src"] = [number of the file in the spine, from, to]: the place in the text of the EPUB, by which a sentence keeps its ID and a mark could be found (CFI)."""
-import difflib, hashlib, json, os, posixpath, re, statistics, sys, unicodedata, zipfile
+import hashlib, json, os, posixpath, re, statistics, sys, unicodedata, zipfile
 from bisect import bisect_right
 from collections import Counter
 from html.parser import HTMLParser
@@ -175,7 +175,7 @@ class Style:
 # ---------- 3. blocks: a paragraph, a heading, a row of a table ----------
 
 class Block:
-    def __init__(self, k): self.k, self.chars, self.breaks, self.ids, self.el, self.kind, self.css, self.img, self.note, self.inset, self.marks, self.cell = k, [], [], [], None, None, {}, None, None, 0, [], False
+    def __init__(self, k): self.k, self.chars, self.breaks, self.ids, self.el, self.kind, self.css, self.img, self.note, self.marks, self.cell = k, [], [], [], None, None, {}, None, None, [], False
     def text(self): return "".join(c[0] for c in self.chars)
 
 class Flow:
@@ -542,7 +542,7 @@ def draw(F, pages, path, lang="en"):
         small = lambda t, look: ([g for c in t for f, _, g in [fonts.of(c, look)] if f == look], sum(w for c in t for f, w, _ in [fonts.of(c, look)] if f == look) * 8.5)
         if p["label"]: G, w = small(p["label"], 0); jobs.append([0, False, SIDE if p["even"] else WIDTH - SIDE - w, TOP - 22, G, 8.5])  # at the outer edge
         if p["head"]: G, w = small(brief(p["head"], 68), ITALIC); jobs.append([1, False, (WIDTH - w) / 2, TOP - 22, G, 8.5])
-        into = fonts.into(pdf, page); kind, at = pdf.xref_get_key(page.xref, "Resources"); pdf.xref_set_key(*((int(at.split()[0]), "Font") if kind == "xref" else (page.xref, "Resources/Font")), into); code = pdf.get_new_xref(); pdf.update_object(code, "<<>>")
+        into = fonts.into(page); kind, at = pdf.xref_get_key(page.xref, "Resources"); pdf.xref_set_key(*((int(at.split()[0]), "Font") if kind == "xref" else (page.xref, "Resources/Font")), into); code = pdf.get_new_xref(); pdf.update_object(code, "<<>>")
         pdf.update_stream(code, ("BT " + "".join(f"/F{f} {size:.2f} Tf 1 0 0 1 {x:.2f} {high - at:.2f} Tm [<" + "".join(f"{g:04x}" if isinstance(g, int) else f"> {-1000 * g / size:.1f} <" for g in G) + ">] TJ " for f, _, x, at, G, size in jobs)
                                  + "ET" + (f" .5 w {SIDE} {high - rule:.2f} m {SIDE + 48} {high - rule:.2f} l S" if p["notes"] else "")).encode(), new=True); page.set_contents(code)
         for r, data in pictures: page.insert_image(r, stream=data)
@@ -577,19 +577,7 @@ def keep_ids(sents, old, same):
         s["from"] = []
     return nxt, list(free.values())
 
-def take(data, q, name):
-    """An EPUB from Zotero -> {"paper"}; read as a whole, however long it is. q, and what is kept of it, as in library.take"""
-    folder = os.path.join(data, name); fresh = not os.path.exists(folder); os.makedirs(folder, exist_ok=True)
-    try:
-        words = " ".join(str(x) for x in (q.get("creator"), q.get("year"), q.get("title")) if x)
-        if fresh:
-            with open(os.path.join(folder, "zotero.json"), "w", encoding="utf-8") as f: json.dump(dict(key=q["key"], library=int(q.get("library") or 0), label=words[:70] + "…" * (len(words) > 70)), f, ensure_ascii=False, indent=1)
-        build(q["path"], folder); refer.kept(folder); return dict(paper=name)  # the references of a large book take a while: not while the window is waiting
-    except Exception:  # nothing half-made stays behind; all of it was written just now
-        if fresh:
-            for n in os.listdir(folder): os.remove(os.path.join(folder, n))
-            os.rmdir(folder)
-        raise
+def read(path, folder): build(path, folder); refer.kept(folder)  # the references of a large book take a while: not while the window is waiting
 
 def build(path, folder):
     sha = hashlib.sha256(open(path, "rb").read()).hexdigest(); file = os.path.join(folder, "doc.json")
@@ -629,8 +617,7 @@ def build(path, folder):
     res = dict(version=1, pdf=os.path.abspath(pdf), epub=os.path.abspath(path), set=SET, sha256=sha, title=meta.get("title") or next((s["text"] for s in sents if s["kind"] == "heading"), os.path.basename(path)), language=lang, language_by="auto", authors=None, body_size=LOOK["body"][0], next_id=nxt,
                pages=[dict(page=n, label=p["label"], how=how if p["label"] else "不明", chapter=p["chapter"], head=p["head"], even=p["even"]) for n, p in enumerate(pages, 1)], contents=tells, sentences=sents, emphasis="read", excluded=[dict(page=0, x=0, y=0, text=b.text(), why="注の見出し") for b in B if b.kind == "excluded"], note_problems=[],
                orphans=(old or {}).get("orphans", []) + [{k: v for k, v in s.items() if k in ("id", "text", "pages", "kind")} for s in lost], words=[], reading=dict(pages=0, poor=[]), righted=0, lost_edits=[])
-    with open(file + ".tmp", "w", encoding="utf-8") as f: json.dump(res, f, ensure_ascii=False)
-    disk.replace(file + ".tmp", file); return res
+    disk.write(file, json.dumps(res, ensure_ascii=False)); return res
 
 if __name__ == "__main__":
     sys.stdout.reconfigure(encoding="utf-8"); path = sys.argv[1]; folder = sys.argv[2] if len(sys.argv) > 2 else os.path.join(HERE, "data", os.path.splitext(os.path.basename(path))[0])
