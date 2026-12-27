@@ -1,7 +1,7 @@
 """Starts llama-server and, in front of it, a small local proxy that replaces the
 glossary in each request with only the terms that occur in the text being translated.
 Delete or rename the `glossary` folder to go back to the glossary stored in Zotero."""
-import http.client, json, os, re, subprocess, sys, threading
+import ctypes, http.client, json, os, re, socket, subprocess, sys, threading, time
 import where
 from repair import load_words, repair
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -121,7 +121,32 @@ def preset():
     with open(path, "w", encoding="utf-8") as f: f.write(head + "".join(ok))
     return path
 
+def reading():
+    """Is a reader open, or still translating after its window was closed? It holds this name as long as its program runs (viewer/work.py)."""
+    k = ctypes.windll.kernel32; k.OpenMutexW.restype = ctypes.c_void_p; h = k.OpenMutexW(0x100000, False, where.OPEN)
+    if h: k.CloseHandle(ctypes.c_void_p(h))
+    return bool(h)
+
+def running():
+    with socket.socket() as s: s.settimeout(.5); return s.connect_ex(("127.0.0.1", PORT)) == 0
+
+def stay(step=2):
+    """Opened by hand while the one the reader started is still there: this window keeps that one, as an open reader does, and takes over when it is gone"""
+    k = ctypes.windll.kernel32; k.CreateMutexW.restype = ctypes.c_void_p; h = k.CreateMutexW(None, False, where.OPEN); print("PLaMo is already running. It stays as long as this window is open.", flush=True)
+    while running(): time.sleep(step)
+    k.CloseHandle(ctypes.c_void_p(h))
+
+def unused(llama, rest=600, step=10):
+    """Waits until no reader has been open and nobody else has asked for a translation for ten minutes -> True, or until the model server has ended -> False"""
+    last = time.monotonic()
+    while time.monotonic() - max(last, Proxy.last) < rest:
+        try: llama.wait(step); return False
+        except subprocess.TimeoutExpired: pass
+        if Proxy.busy or reading(): last = time.monotonic()
+    return True
+
 class Proxy(BaseHTTPRequestHandler):
+    busy, last, lock = 0, 0, threading.Lock()  # Zotero's translations now under way, and when the last one ended
     def forward(self, data=None):
         conn = http.client.HTTPConnection("127.0.0.1", LLAMA_PORT, timeout=600)
         try:
@@ -145,14 +170,21 @@ class Proxy(BaseHTTPRequestHandler):
     def do_GET(self): self.forward()
     def do_POST(self):
         data = self.rfile.read(int(self.headers.get("Content-Length", 0)))
-        self.forward(rewrite(data) if self.path.endswith("/chat/completions") else data)
+        with Proxy.lock: Proxy.busy += 1
+        try: self.forward(rewrite(data) if self.path.endswith("/chat/completions") else data)
+        finally:
+            with Proxy.lock: Proxy.busy -= 1; Proxy.last = time.monotonic()
     def log_message(self, *a): pass
 
 if __name__ == "__main__":
+    if running():
+        if sys.argv[1:] == ["reader"]: sys.exit()
+        stay()
     models = preset(); server = ThreadingHTTPServer(("127.0.0.1", PORT), Proxy)
     llama = subprocess.Popen([os.path.join(HERE, "llama.cpp", "llama-server.exe"), "--models-preset",
         models, "--models-max", "1", "--host", "127.0.0.1", "--port", str(LLAMA_PORT)], cwd=HERE)
     threading.Thread(target=server.serve_forever, daemon=True).start()
-    try: sys.exit(llama.wait())
+    try:  # started by the reader it ends after it; started by hand it stays until its window is closed
+        if not (sys.argv[1:] == ["reader"] and unused(llama)): sys.exit(llama.wait())
     except KeyboardInterrupt: pass
     finally: llama.terminate()

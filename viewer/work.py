@@ -23,7 +23,7 @@ def lacking(engine):
 class Work(QObject):
     said = Signal(str)
     def __init__(self, window):
-        super().__init__(window); self.w, self.auto, self.started, self.was = window, window.places.get("auto", True), 0, False; self.run = set()  # run: the sentences asked for by "to the end"
+        super().__init__(window); ctypes.windll.kernel32.CreateMutexW(None, False, where.OPEN); self.w, self.auto, self.started, self.was = window, window.places.get("auto", True), 0, False; self.run = set()  # run: the sentences asked for by "to the end"
         self.worker = translate.Worker(); self.worker.hold = lambda: window.letters.running or answers(18090)  # the second reader (Surya) has the memory
         self.worker.start(); self.settle = QTimer(self, singleShot=True, interval=500, timeout=self.next)
     def left(self):
@@ -87,7 +87,7 @@ class Work(QObject):
         if goal and not n and not self.worker.down: self.give_up()
         if self.worker.down and not self.worker.hold():
             there = answers(18080)
-            if not there and time.time() - self.started > 180: self.started = time.time(); subprocess.Popen(["cmd", "/c", "start", "/min", "", os.path.join(pages.ROOT, "start-plamo.cmd")], creationflags=subprocess.CREATE_NO_WINDOW)
+            if not there and time.time() - self.started > 180: self.started = time.time(); subprocess.Popen(["cmd", "/c", "start", "/min", "", os.path.join(pages.ROOT, "start-plamo.cmd"), "reader"], creationflags=subprocess.CREATE_NO_WINDOW)
             if there or time.time() - self.started < 180:
                 if (self.auto or goal or self.worker.owed) and not self.settle.isActive(): self.settle.start(4000)
                 return "PLaMo起動中…"
