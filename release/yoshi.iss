@@ -36,6 +36,8 @@ SolidCompression=yes
 LZMANumBlockThreads=4
 [Languages]
 Name: ja; MessagesFile: "compiler:Languages\Japanese.isl"
+[Messages]
+InstallingLabel=電脳余師 をインストールしています。みすず飴でも食べながらまったりお待ちください。
 [Types]
 Name: usual; Description: "推奨構成（英語・ドイツ語）"
 Name: small; Description: "最小構成（英語のみ）"
@@ -87,7 +89,7 @@ begin
     '学術目的や個人での利用は無料です。商用利用には別の条件があります。', False, False);
   Terms.Add('PLaMo（翻訳）の利用条件に同意する'); Terms.Add('Surya（文字認識）の利用条件に同意する');
   Link('PLaMoコミュニティライセンス', 1, Terms.SurfaceHeight - ScaleY(48)); Link('Surya（MODEL_LICENSE、英語）', 2, Terms.SurfaceHeight - ScaleY(24));
-  Bar := CreateOutputProgressPage('モデルのダウンロード', 'モデルをダウンロードしています。しばらくお待ちください。');
+  Bar := CreateOutputProgressPage('モデルのダウンロード', '電脳余師 をインストールしています。みすず飴でも食べながらまったりお待ちください。');
   Halt := TNewButton.Create(Bar); Halt.Parent := Bar.Surface; Halt.Caption := 'ダウンロードを中止'; Halt.Width := ScaleX(150); Halt.Height := WizardForm.CancelButton.Height; Halt.Top := Bar.ProgressBar.Top + Bar.ProgressBar.Height + ScaleY(12); Halt.OnClick := @HaltClick;
 end;
 procedure CurPageChanged(Page: Integer);
