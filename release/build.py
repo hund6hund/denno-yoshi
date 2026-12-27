@@ -44,6 +44,7 @@ def main():
     for f in ["llama-server.exe", *(os.path.basename(x) for x in glob.glob(kept("llama.cpp", "*.dll"))), *(os.path.basename(x) for x in glob.glob(kept("llama.cpp", "LICENSE*")))]: copy(kept("llama.cpp", f), to("llama.cpp", f))
     runtime(to("llama.cpp")); p = os.path.join("preview", "marginalia", "0.3.1"); shutil.copytree(os.path.join(os.environ["LOCALAPPDATA"], "typst", "packages", p), to("packages", p))
     for f in ("README.md", "LICENSE"): copy(src(f), to(f))
+    copy(os.path.join(HERE, "fetch.py"), to("fetch.py"))
     copy(os.path.join(HERE, "使っている部品.md"), to("使っている部品.md")); shutil.copytree(os.path.join(HERE, "licenses"), to("licenses")); print("words:", words())
     csc = os.path.join(os.environ["WINDIR"], "Microsoft.NET", "Framework64", "v4.0.30319", "csc.exe")
     subprocess.run([csc, "/nologo", "/target:winexe", "/codepage:65001", "/out:" + to("電脳余師.exe"), "/win32icon:" + src("viewer", "yoshi.ico"), "/r:System.Windows.Forms.dll", os.path.join(HERE, "yoshi.cs")], check=True)

@@ -4,11 +4,8 @@
 #ifndef Build
   #define Build "..\build"
 #endif
-#ifndef PFN
-  #define PFN "https://huggingface.co/pfnet"
-#endif
-#ifndef Datalab
-  #define Datalab "https://huggingface.co/datalab-to"
+#ifndef From
+  #define From ""
 #endif
 [Setup]
 AppId={{6B0E2B0C-5B0B-4E0C-9E51-59A5C1A8F1E7}
@@ -45,17 +42,12 @@ Name: small; Description: "最小構成（英語のみ）"
 Name: custom; Description: "カスタム"; Flags: iscustom
 [Components]
 Name: main; Description: "電脳余師"; Types: usual small custom; Flags: fixed
-Name: en; Description: "翻訳：英語（PLaMo 2B）"; Types: usual small custom; Flags: fixed
-Name: de; Description: "翻訳：ドイツ語（PLaMo 8B）"; Types: usual
+Name: en; Description: "翻訳：英語（PLaMo 2B）"; Types: usual small custom; Flags: fixed; ExtraDiskSpaceRequired: 1807203040
+Name: de; Description: "翻訳：ドイツ語（PLaMo 8B）"; Types: usual; ExtraDiskSpaceRequired: 5853572576
 Name: names; Description: "人名の候補（約1.2GB）"; Types: usual; ExtraDiskSpaceRequired: 1300000000
-Name: surya; Description: "文字認識（Surya、オプション）"
+Name: surya; Description: "文字認識（Surya、オプション）"; ExtraDiskSpaceRequired: 836026016
 [Files]
 Source: "{#Build}\app\*"; DestDir: "{app}"; Excludes: "__pycache__"; Flags: recursesubdirs createallsubdirs ignoreversion; Components: main
-Source: "{#PFN}/plamo-3-translate-2b-GGUF/resolve/main/plamo-3-translate-2b-Q4_K_M.gguf"; DestDir: "{app}\models"; DestName: "plamo-3-translate-2b-Q4_K_M.gguf"; Hash: "1ffd9073afcc70e35ccc942428aa2b73d7aa2b9ea779bf504b775369e0276c13"; ExternalSize: 1807203040; Flags: external download ignoreversion; Components: en
-Source: "{#PFN}/plamo-3-translate-8b-GGUF/resolve/main/plamo-3-translate-8b-Q4_K_M.gguf"; DestDir: "{app}\models"; DestName: "plamo-3-translate-8b-Q4_K_M.gguf"; Hash: "94e5d3f91b421f7c8900ddaac27b11a19f7441426c954bbb25a2fd60a1640187"; ExternalSize: 5280445728; Flags: external download ignoreversion; Components: de
-Source: "{#PFN}/plamo-3-translate-0.8b-GGUF/resolve/main/plamo-3-translate-0.8b-Q4_K_M.gguf"; DestDir: "{app}\models"; DestName: "plamo-3-translate-0.8b-Q4_K_M.gguf"; Hash: "70891ec70dc7ab4205745a38307867c2881b99239f20327927633abfe4bc9ec6"; ExternalSize: 573126848; Flags: external download ignoreversion; Components: de
-Source: "{#Datalab}/surya-ocr-2.5-gguf/resolve/main/surya-2.5-Q8_0.gguf"; DestDir: "{app}\models\surya"; DestName: "surya-2.5-Q8_0.gguf"; Hash: "5ab34c76845f66d2882ec5c89735894b700e0a7decd08898ab962b2afb9aca57"; ExternalSize: 628680096; Flags: external download ignoreversion; Components: surya
-Source: "{#Datalab}/surya-ocr-2.5-gguf/resolve/main/surya-2.5-mmproj.gguf"; DestDir: "{app}\models\surya"; DestName: "surya-2.5-mmproj.gguf"; Hash: "f245dbf784cf73683a273a37fefae0d0d7983b083a5d2fecf9309476f861f659"; ExternalSize: 207345920; Flags: external download ignoreversion; Components: surya
 [Tasks]
 Name: desktop; Description: "デスクトップにショートカットを作成する"
 [Icons]
@@ -68,11 +60,12 @@ Filename: "{app}\電脳余師.exe"; Description: "電脳余師を開く"; Flags:
 Type: filesandordirs; Name: "{app}\viewer"
 Type: filesandordirs; Name: "{app}\reader"
 Type: filesandordirs; Name: "{app}\ner"
+Type: filesandordirs; Name: "{app}\models"
 Type: filesandordirs; Name: "{app}\__pycache__"
 Type: files; Name: "{app}\余師で開く.xpi"
 Type: dirifempty; Name: "{app}"
 [Code]
-var Terms: TInputOptionWizardPage;
+var Terms: TInputOptionWizardPage; Bar: TOutputProgressWizardPage; Halt: TNewButton;
 procedure Open(Sender: TObject);
 var E: Integer;
 begin
@@ -86,12 +79,16 @@ begin
 end;
 function Chosen(Number: Integer): Boolean;  { PLaMo comes always, Surya if it was chosen }
 begin Result := (Number = 0) or WizardIsComponentSelected('surya'); end;
+procedure HaltClick(Sender: TObject);
+begin Halt.Enabled := False; SaveStringToFile(ExpandConstant('{app}\models\stop'), 'stop', False); end;
 procedure InitializeWizard;
 begin
   Terms := CreateInputOptionPage(wpSelectComponents, 'モデルの利用条件', '翻訳と文字認識のモデルは、公式の配布元からダウンロードしてインストールします。',
     '学術目的や個人での利用は無料です。商用利用には別の条件があります。', False, False);
   Terms.Add('PLaMo（翻訳）の利用条件に同意する'); Terms.Add('Surya（文字認識）の利用条件に同意する');
   Link('PLaMoコミュニティライセンス', 1, Terms.SurfaceHeight - ScaleY(48)); Link('Surya（MODEL_LICENSE、英語）', 2, Terms.SurfaceHeight - ScaleY(24));
+  Bar := CreateOutputProgressPage('モデルのダウンロード', 'モデルをダウンロードしています。しばらくお待ちください。');
+  Halt := TNewButton.Create(Bar); Halt.Parent := Bar.Surface; Halt.Caption := 'ダウンロードを中止'; Halt.Width := ScaleX(150); Halt.Height := WizardForm.CancelButton.Height; Halt.Top := Bar.ProgressBar.Top + Bar.ProgressBar.Height + ScaleY(12); Halt.OnClick := @HaltClick;
 end;
 procedure CurPageChanged(Page: Integer);
 var N: Integer;
@@ -106,9 +103,38 @@ end;
 function Python(Folder, What: String; Show: Integer): Boolean;
 var E: Integer;
 begin Result := Exec(ExpandConstant('{app}\' + Folder + '\.venv\Scripts\python.exe'), '-X utf8 ' + What, ExpandConstant('{app}'), Show, ewWaitUntilTerminated, E) and (E = 0); end;
+procedure Show;
+var S: AnsiString; T: String; K: Integer; Now, All: Longint;
+begin  { fetch.py leaves "so far / in all" in MB there }
+  Now := 0; All := 1; T := '';
+  if LoadStringFromFile(ExpandConstant('{app}\models\said'), S) then begin
+    T := Trim(String(S)); K := Pos(' / ', T);
+    if K > 0 then begin Now := StrToIntDef(Copy(T, 1, K - 1), 0); All := StrToIntDef(Copy(T, K + 3, 20), 1); T := T + ' MB'; end;
+  end;
+  if T <> '' then Bar.SetText(T, '');
+  Bar.SetProgress(Now, All);  { this also lets the button be pressed; a command that is waited for would not }
+end;
+procedure Models;
+var E: Integer; What, Folder: String; S, S2: AnsiString; Again: Boolean;
+begin
+  What := ' 2b'; if WizardIsComponentSelected('de') then What := What + ' 8b'; if WizardIsComponentSelected('surya') then What := What + ' surya';
+  if '{#From}' <> '' then What := What + ' --from {#From}';
+  Folder := ExpandConstant('{app}\models\'); ForceDirectories(Folder); Bar.Show;
+  try
+    repeat
+      Again := False; Halt.Enabled := True; DeleteFile(Folder + 'end'); DeleteFile(Folder + 'said'); DeleteFile(Folder + 'stop'); S := '1';
+      if Exec(ExpandConstant('{cmd}'), '/d /c viewer\.venv\Scripts\python.exe -X utf8 fetch.py models' + What + ' > models\fetch.log 2>&1 && echo 0 > models\end || echo 1 > models\end', ExpandConstant('{app}'), SW_HIDE, ewNoWait, E) then
+        while not (FileExists(Folder + 'end') and LoadStringFromFile(Folder + 'end', S) and (Trim(String(S)) <> '')) do begin Show; Sleep(150); end;
+      if LoadStringFromFile(Folder + 'fetch.log', S2) then Log('fetch.py: ' + Trim(String(S)) + #13#10 + String(S2));
+      if Trim(String(S)) <> '0' then Again := SuppressibleMsgBox('モデルをダウンロードできませんでした。', mbError, MB_RETRYCANCEL, IDCANCEL) = IDRETRY;
+    until not Again;
+    DeleteFile(Folder + 'end'); DeleteFile(Folder + 'said'); DeleteFile(Folder + 'fetch.log');
+  finally Bar.Hide; end;
+end;
 procedure CurStepChanged(Step: TSetupStep);
 begin
   if Step <> ssPostInstall then exit;
+  Models;
   WizardForm.StatusLabel.Caption := 'Zotero用プラグインを作成しています…';
   if not Python('viewer', 'reader\zotero\build.py "' + ExpandConstant('{app}\余師で開く.xpi') + '"', SW_HIDE) then SuppressibleMsgBox('Zotero用プラグインを作成できませんでした。電脳余師はそのままお使いいただけます。', mbError, MB_OK, IDOK);
   if WizardIsComponentSelected('names') then begin
