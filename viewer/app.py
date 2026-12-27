@@ -379,6 +379,7 @@ if __name__ == "__main__":
     args = sys.argv[1:]; file = os.path.abspath(args.pop(0)) if args and door.is_file(args[0]) else ""
     if door.knock(args[0] if args else "", file): sys.exit()  # already open: that window comes to the front
     ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("yoshi.reader")  # its own place in the taskbar, not that of Python
+    if pages.where.INSTALLED: running = ctypes.windll.kernel32.CreateMutexW(None, False, pages.where.MUTEX)  # the installer asks for this window to be closed first; it ends with the program
     app = QApplication(sys.argv); app.setApplicationName(pages.where.NAME); app.setWindowIcon(QIcon(os.path.join(HERE, "yoshi.ico")))
     guide.once(PLACES); w = None
     while not w:

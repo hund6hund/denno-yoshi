@@ -7,12 +7,22 @@
 #ifndef From
   #define From ""
 #endif
+; what its reader takes in hand lies where files are looked for; {app} is in a hidden folder
+#ifdef Trial
+  #define Docs "{app}\Documents"
+  #define Data "{app}\..\利用者\AppData\Local\Yoshi"
+#else
+  #define Docs "{userdocs}\電脳余師"
+  #define Data "{localappdata}\Yoshi"
+#endif
 [Setup]
 #ifdef Trial
 ; must not touch the one that is installed
 AppId=yoshi-trial
+AppMutex=yoshi.reader.18097
 #else
 AppId={{6B0E2B0C-5B0B-4E0C-9E51-59A5C1A8F1E7}
+AppMutex=yoshi.reader
 #endif
 AppName=電脳余師
 AppVersion={#Version}
@@ -72,6 +82,8 @@ Type: filesandordirs; Name: "{app}\ner"
 Type: filesandordirs; Name: "{app}\models"
 Type: filesandordirs; Name: "{app}\__pycache__"
 Type: files; Name: "{app}\余師で開く.xpi"
+Type: files; Name: "{#Docs}\余師で開く.xpi"
+Type: dirifempty; Name: "{#Docs}"
 Type: dirifempty; Name: "{app}"
 [Code]
 var Terms: TInputOptionWizardPage; Bar: TOutputProgressWizardPage; Halt: TNewButton;
@@ -140,12 +152,32 @@ begin
     DeleteFile(Folder + 'end'); DeleteFile(Folder + 'said'); DeleteFile(Folder + 'fetch.log');
   finally Bar.Hide; end;
 end;
+procedure Quiet;
+var E: Integer; Here: String;
+begin  { PLaMo goes on when the window is closed, and would keep its files. The window itself is never ended here: something may be typed in it }
+  Here := ExpandConstant('{app}'); StringChangeEx(Here, #39, #39#39, True);
+  Exec(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'), '-NoProfile -NonInteractive -Command "$a = ' + #39 + Here + '\' + #39 + '; Get-CimInstance Win32_Process | Where-Object { ($_.ExecutablePath -and $_.ExecutablePath.StartsWith($a, 5) -and $_.Name -match ' + #39 + '^(python|llama-server)\.exe$' + #39 + ') -or ($_.Name -eq ' + #39 + 'cmd.exe' + #39 + ' -and $_.CommandLine -and $_.CommandLine.Contains($a + ' + #39 + 'start-plamo.cmd' + #39 + ')) } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }"', '', SW_HIDE, ewWaitUntilTerminated, E);
+end;
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+begin Quiet; Result := ''; end;
+var Whole: Boolean;
+procedure CurUninstallStepChanged(Step: TUninstallStep);
+begin
+  if Step = usUninstall then begin
+    { asked nobody, as in a silent run, it is no }
+    if DirExists(ExpandConstant('{#Data}')) then Whole := SuppressibleMsgBox('論文や訳、用語集のデータも削除しますか？' + #13#10#13#10 + '削除すると元に戻せません。「ドキュメント」の「余師の控え（インストール版）」は残ります。', mbConfirmation, MB_YESNO or MB_DEFBUTTON2, IDNO) = IDYES;
+    Quiet; Sleep(700);
+  end;
+  if (Step = usPostUninstall) and Whole then
+    if not DelTree(ExpandConstant('{#Data}'), True, True, True) then SuppressibleMsgBox('削除できなかったデータがあります。' + #13#10 + ExpandConstant('{#Data}'), mbError, MB_OK, IDOK);
+end;
 procedure CurStepChanged(Step: TSetupStep);
 begin
   if Step <> ssPostInstall then exit;
   Models;
   WizardForm.StatusLabel.Caption := 'Zotero用プラグインを作成しています…';
-  if not Python('viewer', 'reader\zotero\build.py "' + ExpandConstant('{app}\余師で開く.xpi') + '"', SW_HIDE) then SuppressibleMsgBox('Zotero用プラグインを作成できませんでした。電脳余師はそのままお使いいただけます。', mbError, MB_OK, IDOK);
+  if not Python('viewer', 'reader\zotero\build.py "' + ExpandConstant('{app}\余師で開く.xpi') + '"', SW_HIDE) then SuppressibleMsgBox('Zotero用プラグインを作成できませんでした。電脳余師はそのままお使いいただけます。', mbError, MB_OK, IDOK)
+  else if ForceDirectories(ExpandConstant('{#Docs}')) then CopyFile(ExpandConstant('{app}\余師で開く.xpi'), ExpandConstant('{#Docs}\余師で開く.xpi'), False);
   if WizardIsComponentSelected('names') then begin
     WizardForm.StatusLabel.Caption := '人名の候補に必要な部品をインストールしています…';
     if not Python('ner', 'have.py ner\requirements.txt', SW_HIDE) and not Python('ner', '-m pip install --disable-pip-version-check --no-warn-script-location --only-binary :all: -r ner\requirements.txt', SW_SHOWNORMAL) then SuppressibleMsgBox('人名の候補に必要な部品をインストールできませんでした。電脳余師はそのままお使いいただけます。', mbError, MB_OK, IDOK);
