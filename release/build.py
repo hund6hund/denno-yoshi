@@ -1,4 +1,4 @@
-"""python release/build.py   - puts together what is handed to others: build/app, and from it build/電脳余師-1.0-setup.exe
+"""python release/build.py   - puts together what is handed to others: build/app, and from it build/denno-yoshi-1.01-setup.exe
 Nothing of the reader's own goes in: no papers, translations, places or permissions, and of the glossary only what release/glossary holds.
 Needs viewer/.venv and ner/.venv as in 入れ直す手順.md, build/python (the embeddable Python 3.11.9 from python.org, unpacked) and Inno Setup 6.7.3 in build/inno."""
 import ast, glob, os, re, shutil, subprocess, sys

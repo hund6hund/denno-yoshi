@@ -1,6 +1,6 @@
 // 電脳余師.exe: opens the window with the Python that came along. A file dropped on it is handed over.
 using System; using System.Diagnostics; using System.IO; using System.Reflection; using System.Text; using System.Windows.Forms;
-[assembly: AssemblyTitle("電脳余師")] [assembly: AssemblyProduct("電脳余師")] [assembly: AssemblyVersion("1.0.0.0")] [assembly: AssemblyFileVersion("1.0.0.0")]
+[assembly: AssemblyTitle("電脳余師")] [assembly: AssemblyProduct("電脳余師")] [assembly: AssemblyVersion("1.0.1.0")] [assembly: AssemblyFileVersion("1.0.1.0")]
 static class Yoshi {
   static string Quote(string s) {  // as Windows programs take their words apart again
     var b = new StringBuilder("\""); int n = 0;
