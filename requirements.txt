@@ -1,0 +1,14 @@
+# What reading a paper needs. Every version as it ran on 2026-12-27. Only ASCII here: pip on a Japanese Windows stops at anything else
+pymupdf==2.1
+# brought along by pymupdf
+pymupdf-layout==2.1
+pymupdf4llm==2.1
+flatbuffers==26.12.11
+networkx==3.6.1
+numpy==2.4.6
+onnxruntime==1.32.0
+packaging==26.4
+protobuf==7.37.1
+psutil==7.2.2
+PyYAML==6.0.5
+tabulate==0.10.0

@@ -1,0 +1,10 @@
+# kant (en)
+intuition => 直観
+faculty of understanding => 悟性
+appearance => 現象
+representation => 表象
+power of choice => 選択意志
+maxim => 格率
+intelligible => 叡智的
+regulative => 統制的
+constitutive => 構成的
