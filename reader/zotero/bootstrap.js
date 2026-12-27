@@ -1,6 +1,6 @@
 // "余師で開く" in the menu of an item or a tab: hands the PDF to the reader on this computer, in its own window.
 // Reads from Zotero only. HOME is put in by build.py.
-const HOME = "@HOME@", VIEWER = "http://127.0.0.1:18083", FTL = "taiyaku-reader.ftl";
+const HOME = "@HOME@", APP = "@APP@", VIEWER = "http://127.0.0.1:18083", FTL = "taiyaku-reader.ftl";
 let menus = [], busy = false;
 
 const isPDF = item => !!item?.isPDFAttachment?.() || !!item?.isEPUBAttachment?.();
@@ -16,9 +16,10 @@ function start(file, ...args) { // its own small window, minimised, as if starte
 }
 async function ready() {
   if (await answers(VIEWER + "/ping")) return;
-  start("viewer\\start-viewer.cmd"); // the window starts PLaMo itself when it is needed
+  if (APP) Zotero.Utilities.Internal.exec(APP, []).catch(e => Zotero.logError(e)); // installed: a program of its own
+  else start("viewer\\start-viewer.cmd"); // the window starts PLaMo itself when it is needed
   for (let n = 0; n < 60; n++) { await Zotero.Promise.delay(500); if (await answers(VIEWER + "/ping")) return; }
-  throw new Error("余師の窓が開きませんでした。" + HOME + "\\viewer\\start-viewer.cmd を開いて確かめてください。");
+  throw new Error("余師の窓が開きませんでした。" + (APP || HOME + "\\viewer\\start-viewer.cmd") + " を開いて確かめてください。");
 }
 async function send(data) {
   const r = await fetch(VIEWER + "/zotero", { method: "POST", headers: { "X-Reader": "1" }, body: JSON.stringify(data) }), a = await r.json();

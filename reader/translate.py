@@ -102,8 +102,7 @@ def write(path, data, had=None):
         for k, e in data.items():
             if k not in had or had[k][0] is not e: had[k] = e, say(k) + ": " + say(e)
         text = "{\n " + ",\n ".join([had[k][1] for k in data]) + "\n}" if data else "{}"
-    with open(path + ".tmp", "w", encoding="utf-8") as f: f.write(text)
-    disk.replace(path + ".tmp", path)
+    disk.write(path, text)
 
 def load(path):
     with open(path, encoding="utf-8") as f: return json.load(f)

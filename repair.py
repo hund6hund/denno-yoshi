@@ -1,17 +1,17 @@
 """Rejoins words that a PDF line break or OCR split ("Bedingun gen", "Universi- tät").
 Uses word counts built from the user's own Zotero full-text cache by build_words.py; everything stays local."""
-import os, re
+import functools, os, re
 HERE = os.path.dirname(os.path.abspath(__file__))
 L = "A-Za-zÀ-ÖØ-öø-ÿ"
 TOKEN = re.compile(rf"[{L}]+")
 KEEP_HYPHEN = {"und","oder","bzw","sowie","wie","als","noch","and","or","to","nor","versus","bis","statt"}
 
-def load_words(path=os.path.join(HERE, "words.tsv")):
-    words = {}
-    with open(path, encoding="utf-8") as f:
-        for line in f:
-            w, n = line.rstrip("\n").split("\t"); words[w] = int(n)
-    return words
+@functools.lru_cache(1)
+def load_words():
+    """The word list, one for the whole program; empty if words.tsv is missing: then nothing is repaired"""
+    try:
+        with open(os.path.join(HERE, "words.tsv"), encoding="utf-8") as f: return {w: int(n) for w, n in (line.rstrip("\n").split("\t") for line in f)}
+    except OSError: return {}
 
 def repair(text, words):
     n = lambda w: words.get(w.lower(), 0)

@@ -4,7 +4,7 @@ import pymupdf
 from PySide6.QtCore import QObject, QProcess, Qt, QTimer, Signal
 from PySide6.QtGui import QImage, QKeySequence, QPixmap, QShortcut
 from PySide6.QtWidgets import QDialog, QLabel, QLineEdit, QTextBrowser, QVBoxLayout
-import night, pages, slips, translate, work
+import night, pages, reread, slips, translate, work
 KINDS = {"body": "本文", "quote": "引用", "heading": "見出し", "note": "注", "literature": "文献", "figure": "図表", "front": "要旨・著者名など", "excluded": "外す"}
 FLAT = ("letters", "word", "ok", "label", "kind", "row")  # the sentences stay what they are
 PLAIN = {"body", "quote", "heading", "literature", "figure", "front"}  # these stand in the same place of the page, whichever it is
@@ -56,7 +56,7 @@ class Mend(QObject):
             elif op == "word" and "shows" in x: P.coming[s["id"]] = x["shows"]
             elif op == "ok": put(s, "checked", True)
             elif op == "kind" and {x["kind"], s["kind"]} <= PLAIN:
-                for y in [y for y in P.doc["sentences"] if y["par"] == s["par"] and y["kind"] == s["kind"]]: put(y, "kind", x["kind"])
+                for y in P.paragraph(s): put(y, "kind", x["kind"])
     def typed(self, folder): return {x["id"]: x["new"] for x in self.pending(folder) if x["op"] == "letters"}
     def batch(self):
         """-> what can be sent next: corrections that leave the sentences as they are go together, any other goes alone"""
@@ -150,7 +150,7 @@ class Letters(QObject):
     def left(self):
         """How many pages of the open paper can still be read; none if it is no scan"""
         P, pdf = self.w.paper, self.w.pdf
-        if P.name not in self.scans: self.scans[P.name] = sum(any(pymupdf.Rect(m["bbox"]).get_area() > .7 * abs(g.rect.get_area()) for m in g.get_image_info()) for g in pdf) > len(pdf) * .6
+        if P.name not in self.scans: self.scans[P.name] = reread.scan(pdf)
         return len(pdf) - (P.doc.get("reading") or {}).get("pages", 0) if self.scans[P.name] else 0
     def text(self): return None if not self.running else "このページで止めます…" if self.stopping else "文字認識中… {done}／{total}ページ".format(done=self.done, total=self.total)
     def tell(self): self.said.emit(self.text() or ""); self.changed.emit()
@@ -246,7 +246,7 @@ class Reading(QDialog):
     def __init__(self, window):
         super().__init__(window); self.w = window; self.setWindowTitle("文字認識の確認"); self.resize(760, 620); box = QVBoxLayout(self); self.list = QTextBrowser(); self.list.setOpenLinks(False); f = self.list.font(); f.setFamilies(["Palatino Linotype", "Noto Serif JP", "Yu Mincho"]); f.setPointSize(11); self.list.setFont(f); box.addWidget(self.list); self.list.anchorClicked.connect(self.go); self.again, self.choose = work.button("", self.reread), work.button("", lambda: window.choose_words()); box.insertLayout(0, work.row(self.again, self.choose)); window.letters.changed.connect(self.buttons); self.fill()
     def fill(self):
-        self.buttons(); P = self.w.paper; esc = lambda t: t.replace("&", "&amp;").replace("<", "&lt;"); link = lambda to, t: f'<a href="{to}" style="color:{night.ink()}; text-decoration:none">{t}</a>'; S = P.doc["sentences"]
+        self.buttons(); P = self.w.paper; esc, link = pages.esc, night.link; S = P.doc["sentences"]
         doubt = [s for s in S if s["doubt"] and not s["checked"]]; out = P.doc["excluded"]; lost = [m for i, m in P.store.mine.items() if i not in P.by]; self.counts = len(doubt), len(out), len(lost)
         row = lambda to, page, t, why: f'<tr><td width="8%">{link(to, page)}</td><td width="56%">{link(to, esc(t))}</td><td width="36%">{link(to, esc(why))}</td></tr>'
         part = lambda name, L: f"<h3>{name}　{len(L)}</h3><table width='100%' cellpadding='4'>" + "".join(L) + "</table>"

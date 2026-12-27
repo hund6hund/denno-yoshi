@@ -3,7 +3,7 @@ page: sheet of the PDF; id: the sentence with which the part begins, None if onl
 What it is made from: what the paper brings along itself (doc["contents"], for formats that name their parts); else the printed
 page of contents or the bookmarks of the PDF, whichever tells more; else the headings that were seen in the text.
 The reading (extract.py) is not touched by any of this."""
-import difflib, json, os, re, statistics, sys, threading
+import difflib, json, os, re, statistics, sys
 import pymupdf
 import disk
 
@@ -217,28 +217,24 @@ def kept(folder, doc):
         with open(f, encoding="utf-8") as h: x = json.load(h)
         if x["stamp"] == stamp: return x["contents"]
     except (OSError, ValueError, KeyError, TypeError): pass  # not there yet, or damaged
-    out = read(doc); part = f"{f}.{os.getpid()}-{threading.get_ident()}"
-    try:
-        with open(part, "w", encoding="utf-8") as h: json.dump(dict(stamp=stamp, contents=out), h, ensure_ascii=False)
-        disk.replace(part, f)
-    except OSError: pass  # it is made again next time
-    return out
+    out = read(doc); disk.keep(f, json.dumps(dict(stamp=stamp, contents=out), ensure_ascii=False).encode()); return out
 
 def read(doc, pdf=None):
     if doc.get("contents") is not None: return doc["contents"]
-    if doc.get("epub"): return [dict(text=e["text"], level=e["level"], page=e["page"], id=e["id"]) for e in headings(doc)]  # read before its parts were kept; its PDF was made here and names none
+    entries = lambda E: [dict(text=e["text"], level=e["level"], page=e["page"], id=e["id"]) for e in E]
+    if doc.get("epub"): return entries(headings(doc))  # read before its parts were kept; its PDF was made here and names none
     try: pdf = pdf or pymupdf.open(doc["pdf"]); P, B = printed(pdf), marks(pdf)
     except Exception: P, B = [], []  # the PDF is not there or is damaged: the headings remain
     if sum(bool(e["number"]) for e in P) < .6 * len(P): P = []  # hardly to be read
     to = sheets(doc); whole = len(P); after = None
     for e in reversed(P): n = to(e["number"]) if e["number"] else None; e["page"], e["sure"] = n or after, bool(n); after = e["page"]
-    P = deepen([e for e in P if e["page"]]); count = lambda E: len([e for e in E if not COVER.fullmatch(e["text"]) and not HEAD.fullmatch(e["text"])])
-    for E in sorted((P, B), key=count, reverse=True):
-        E = [e for e in E if not COVER.fullmatch(e["text"]) and not HEAD.fullmatch(e["text"])]
+    P = deepen([e for e in P if e["page"]]); inner = lambda E: [e for e in E if not COVER.fullmatch(e["text"]) and not HEAD.fullmatch(e["text"])]
+    for E in sorted((P, B), key=lambda E: len(inner(E)), reverse=True):
+        E = inner(E)
         if len(E) < 3: continue
         found, used = place(E, doc); E = [e for e in E if e.get("sure", True) or e["id"] or not e["number"]]  # it stands in a part of the book that is not here
-        if found >= max(2, .2 * len(E)) and ("number" not in E[0] or len(P) >= .6 * whole): return [dict(text=e["text"], level=e["level"], page=e["page"], id=e["id"]) for e in more(E, doc, used)]
-    return [dict(text=e["text"], level=e["level"], page=e["page"], id=e["id"]) for e in headings(doc)]
+        if found >= max(2, .2 * len(E)) and ("number" not in E[0] or len(P) >= .6 * whole): return entries(more(E, doc, used))
+    return entries(headings(doc))
 
 if __name__ == "__main__":  # contents.py FOLDER: looked for and kept, so that the window finds it there
     with open(os.path.join(sys.argv[1], "doc.json"), encoding="utf-8") as h: kept(sys.argv[1], json.load(h))

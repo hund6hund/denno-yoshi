@@ -14,8 +14,8 @@ sys.path.insert(0, os.path.dirname(HERE))
 from repair import KEEP_HYPHEN, load_words, repair
 import disk, emphasis, reread
 
-try: WORDS = load_words()
-except OSError: WORDS = {}
+WORDS = load_words()
+def often(w): return WORDS.get(w.lower(), 0)
 
 KINDS = ("front", "heading", "body", "quote", "note", "literature", "figure", "excluded")
 RAISED = dict(zip("⁰¹²³⁴⁵⁶⁷⁸⁹", "0123456789"))
@@ -1047,7 +1047,7 @@ APART = set("self non half well ill cross counter ex co semi pre pan sub".split(
 
 def join_word(a, b, before):
     """How "a-" + "b" at a line end is written: (keep the hyphen?, doubtful?)"""
-    n = lambda w: WORDS.get(w.lower(), 0)
+    n = often
     if b.lower() in KEEP_HYPHEN: return True, False
     if not b[:1].islower(): return True, False
     if before == "-": return not n(a + b), not n(a + b)  # "Bottom-Up-Pro-gramm"
@@ -1081,31 +1081,29 @@ def capital_inside(w):
     """A small word with capitals in its midst, as a scan may give it: "deSire", "preCisely" -> the word in small letters, if it is a word; else "".
     Signs ("pU", "xDx"), names ("McDowell") and what ends in a capital ("aaO", "godS") are left alone; so are two words without their space ("imStande")."""
     if not re.fullmatch(r"[a-zß-öø-ÿ][^\W\d_]*[A-ZÄÖÜ][^\W\d_]*[a-zß-öø-ÿ]", w) or len(w) < 4 or re.search(r"In(?:nen)?$", w): return ""
-    n = lambda x: WORDS.get(x.lower(), 0); k = next(i for i, c in enumerate(w) if c.isupper())
+    n = often; k = next(i for i, c in enumerate(w) if c.isupper())
     if w[:k] in GLUED and len(w) - k > 3 and n(w[k:]) > 2 or w.lower() in ("differance", "différance"): return ""
     return w.lower() if n(w) >= (100 if len(w) < 6 else 5) else ""
 
 def misread(t):
     """Signs of recognition errors that no layout rule can repair."""
-    out = []
+    out, n = [], often
     for w in dict.fromkeys(re.findall(r"[^\W\d_]{2,}", t)):
         kinds = {"g" if "GREEK" in unicodedata.name(c, "") else "l" for c in w}
         if len(kinds) > 1: out.append(f"別の文字が混じった語「{w}」"); continue
         if alt := capital_inside(w): out.append(f"「{w}」は「{alt}」の読み違いらしい"); continue
         if WORDS and "di" in w:
-            alt = w.replace("di", "ch"); n = lambda x: WORDS.get(x.lower(), 0)
+            alt = w.replace("di", "ch")
             if n(alt) > 20 * max(1, n(w)): out.append(f"「{w}」は「{alt}」の読み違いらしい")
         if WORDS and "m" in w:
-            n = lambda x: WORDS.get(x.lower(), 0)
             alt = max((w[:i] + "rn" + w[i + 1:] for i, c in enumerate(w) if c == "m" and i), key=n, default="")
             if len(w) > 3 and n(alt) > 20 * max(1, n(w)): out.append(f"「{w}」は「{alt}」の読み違いらしい")
         if WORDS and "c" in w[1:]:  # "darstcllt"
-            n = lambda x: WORDS.get(x.lower(), 0)
             alt = max((w[:i] + "e" + w[i + 1:] for i, c in enumerate(w) if c == "c" and i), key=n)
             if len(w) > 3 and n(alt) > 20 * max(1, n(w)): out.append(f"「{w}」は「{alt}」の読み違いらしい")
         if WORDS and len(w) > 5:  # a letter too many: "Prazxis", "Bibliocthek"
-            alt = max((w[:i] + w[i + 1:] for i in range(1, len(w) - 1) if not other_spelling(w, i)), default="", key=lambda x: WORDS.get(x.lower(), 0))
-            if WORDS.get(alt.lower(), 0) >= max(20, 200 * WORDS.get(w.lower(), 0)): out.append(f"「{w}」は「{alt}」の読み違いらしい")
+            alt = max((w[:i] + w[i + 1:] for i in range(1, len(w) - 1) if not other_spelling(w, i)), default="", key=n)
+            if n(alt) >= max(20, 200 * n(w)): out.append(f"「{w}」は「{alt}」の読み違いらしい")
     for m in re.finditer(r"(?<![^\W_])(?:\d+[iIloOJS]|[lJO]\d+)(?![^\W_])|\([\dIlo]*(?:[Ilo][\dIlo]|\d[Ilo])[\dIlo]*\)|\w-?!(?=[^\W\d_])", t): out.append(f"「{m[0]}」は数字か文字の読み違いらしい")
     for m in re.finditer(r"(?<![\w./])(?!www)[^\W\d_]+(?:-[^\W\d_]+)?\.[a-zäöüß]{3,}(?![\w./])", t): out.append(f"「{m[0]}」は文字の読み違いらしい")  # "b.etßjli"
     if len(re.findall(r"(?<!\S)[^\W\d_](?=\s|$)", t)) >= 4: out.append("字間の空いた語が残っているらしい")
@@ -1440,15 +1438,14 @@ def known_parts(folder, sha):
 
 ONE = threading.Lock()  # one paper is read at a time
 
-def build(pdf, folder, save=True, opened=None):
-    """opened: the PDF, if it is open already. A thread that works behind the page must not open it while another draws from it."""
+def build(pdf, folder, save=True):
     with ONE:
         was = gc.isenabled(); gc.disable()  # millions of small tuples and no cycles: collecting only costs time
-        try: return _build(pdf, folder, save, opened)
+        try: return _build(pdf, folder, save)
         finally:
             if was: gc.enable()
 
-def _build(pdf, folder, save, opened, right=None, cache=None):
+def _build(pdf, folder, save, opened=None, right=None, cache=None):
     """right: the words that are put right by themselves (reread.likely). They are found in a first round, without the letters the reader wrote."""
     path = lambda n: os.path.join(folder, n)
     load = lambda n, d: json.load(open(path(n), encoding="utf-8")) if os.path.exists(path(n)) else d
@@ -1461,7 +1458,7 @@ def _build(pdf, folder, save, opened, right=None, cache=None):
         dropped = []
         pages = {i + 1: read_rows(doc[i], i + 1, dropped) for i in range(len(doc))}
         rescale(pages, {i + 1: doc[i].rect.width for i in range(len(doc))})
-        imaged = sum(any(pymupdf.Rect(m["bbox"]).get_area() > .7 * abs(page.rect.get_area()) for m in page.get_image_info()) for page in doc) > len(doc) * .6
+        imaged = reread.scan(doc)
         cache["rows"] = pickle.dumps((pages, dropped, imaged), 5)
     else: pages, dropped, imaged = pickle.loads(cache["rows"])
     words, reading = reread.apply(pages, folder, edits if right is not None else [e for e in edits if e["op"] != "letters"], sha, right or ())  # letters only; every rule below stays as it is
@@ -1525,8 +1522,7 @@ def _build(pdf, folder, save, opened, right=None, cache=None):
     if save:
         clean = dict(res, sentences=[{k: v for k, v in s.items() if k[0] != "_"} for s in sents])
         os.makedirs(folder, exist_ok=True)
-        with open(path("doc.json.tmp"), "w", encoding="utf-8") as f: f.write(json.dumps(clean, ensure_ascii=False))
-        disk.replace(path("doc.json.tmp"), path("doc.json"))
+        disk.write(path("doc.json"), json.dumps(clean, ensure_ascii=False))
         cache["sents"], cache["orders"] = seen, dict(ORDERS); CACHES.clear(); CACHES[os.path.abspath(folder)] = cache
         if fresh:
             with open(path("cache.tmp"), "wb") as f: pickle.dump(cache, f, 5)

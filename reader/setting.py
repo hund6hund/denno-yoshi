@@ -36,7 +36,7 @@ class Fonts:
     def kern(self, a, b):
         """a, b: [letter, look, ...]; how much nearer b stands to a than its width says"""
         f, _, g = self.of(a[0], a[1]); f2, _, g2 = self.of(b[0], b[1]); return self.near[f].get((g, g2), 0) if f == f2 and not (a[1] ^ b[1]) & RAISED else 0
-    def into(self, pdf, page):
+    def into(self, page):
         if not self.names: self.names = "<<" + "".join(f"/F{k} {page.insert_font(fontname=f'F{k}', fontbuffer=f.buffer)} 0 R" for k, f in enumerate(self.f)) + ">>"
         return self.names
     def spell(self, pdf):

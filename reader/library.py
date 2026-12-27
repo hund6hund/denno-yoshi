@@ -1,6 +1,6 @@
 """Papers handed over from Zotero (zotero/bootstrap.js). Zotero sends where the PDF is and what it is; nothing is written back.
 data/<paper>/zotero.json: {key, library, label, first, last}; first and last only if part of a book was taken."""
-import base64, glob, hashlib, json, os, re, sys, threading
+import base64, contextlib, glob, hashlib, json, os, re, sys, threading
 import pymupdf
 import disk, epub, review
 
@@ -49,17 +49,27 @@ def adopt(data, q):
     if not q.get("library") or known(data, q["key"], int(q["library"])): return
     try: old = known(data, _own(q["path"])[1], 0)
     except OSError: return
-    words = " ".join(str(x) for x in (q.get("creator"), q.get("year"), q.get("title")) if x)
     for folder in old:
         f = os.path.join(folder, "zotero.json")
-        with open(f + ".tmp", "w", encoding="utf-8") as h: json.dump({**_read(f), "key": q["key"], "library": int(q["library"]), "label": words[:70] + "…" * (len(words) > 70)}, h, ensure_ascii=False, indent=1)
-        disk.replace(f + ".tmp", f)
+        disk.write(f, json.dumps({**_read(f), "key": q["key"], "library": int(q["library"]), "label": _label(q)}, ensure_ascii=False, indent=1))
 
 def ready(folder):
     """Can it be opened as it is? Not so where only the second copy (backup.py) was put back, or where Zotero keeps the PDF under another name now"""
     return os.path.exists(_read(os.path.join(folder, "doc.json")).get("pdf") or "")
 def cut(book, folder, a, b):
     pdf = os.path.join(folder, os.path.basename(folder) + ".pdf"); part = pymupdf.open(); part.insert_pdf(book, from_page=a - 1, to_page=b - 1); part.save(pdf); part.close(); return pdf
+
+def _label(q): t = " ".join(str(x) for x in (q.get("creator"), q.get("year"), q.get("title")) if x); return t[:70] + "…" * (len(t) > 70)
+@contextlib.contextmanager
+def _new(data, q, **part):
+    """A folder for a paper that was not here, PDF or EPUB, with what is kept of q. If it cannot be read nothing half-made stays behind; all of it was written just now."""
+    folder = os.path.join(data, _name(data, q)); os.makedirs(folder)
+    try:
+        with open(os.path.join(folder, "zotero.json"), "w", encoding="utf-8") as f: json.dump(dict(key=q["key"], library=int(q.get("library") or 0), label=_label(q), **part), f, ensure_ascii=False, indent=1)
+        yield folder
+    except (Exception, SystemExit):
+        for n in os.listdir(folder): os.remove(os.path.join(folder, n))
+        os.rmdir(folder); raise
 
 def label(folder): return _read(os.path.join(folder, "zotero.json")).get("label") or os.path.basename(folder)
 
@@ -89,7 +99,9 @@ def _take(data, q, current):
     with BUSY:
         old = known(data, key, library)
         if book:
-            try: return epub.take(data, q, os.path.basename(next(iter(old))) if old else _name(data, q))
+            try:  # read as a whole, however long it is
+                with contextlib.nullcontext(next(iter(old))) if old else _new(data, q) as folder: epub.read(pdf, folder)
+                return dict(paper=os.path.basename(folder))
             except epub.Say as e: raise Say(str(e))
         same = lambda f: bool(current) and os.path.abspath(f) == os.path.abspath(current)
         for folder, part in old.items():
@@ -108,16 +120,7 @@ def _take(data, q, current):
                     if p == part: return review.Paper(folder) if ready(folder) else review.Paper(cut(book, folder, *part), folder)
             a, b = part or (1, total)
             if sum(len("".join(book[n].get_text().split())) for n in range(a - 1, b)) < 40 * (b - a + 1): raise Say("このPDFには文字の情報がほとんどないので、まだ対訳にできません。")
-            folder = os.path.join(data, _name(data, q)); os.makedirs(folder); made = [folder]
-            try:
-                if part: pdf = cut(book, folder, a, b)
-                name = " ".join(str(x) for x in (q.get("creator"), q.get("year"), q.get("title")) if x)
-                with open(os.path.join(folder, "zotero.json"), "w", encoding="utf-8") as f:
-                    json.dump(dict(key=key, library=library, label=name[:70] + "…" * (len(name) > 70), **(dict(first=a, last=b) if part else {})), f, ensure_ascii=False, indent=1)
-                return review.Paper(pdf, folder)
-            except (Exception, SystemExit):  # nothing half-made stays behind; all of it was written just now
-                for f in glob.glob(os.path.join(folder, "*")): os.remove(f)
-                os.rmdir(folder); raise
+            with _new(data, q, **(dict(first=a, last=b) if part else {})) as folder: return review.Paper(cut(book, folder, a, b) if part else pdf, folder)
 
 def main(data):
     """What Zotero sent in, what came of it out: one JSON object each"""

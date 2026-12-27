@@ -103,18 +103,18 @@ class Uses(QDialog):
         if s: self.w.visit(n, [(i, s["pages"][0])]); self.w.hits.clear(); self.w.said.clear()
     def table(self, n, F):
         """The sentences of one paper"""
-        P, out = self.paper(n), []; esc = lambda t: t.replace("&", "&amp;").replace("<", "&lt;"); to = f"{n}#" if self.wide else ""
+        P, out = self.paper(n), []; esc = pages.esc; to = f"{n}#" if self.wide else ""
         for i, L in F.items():
             if i not in P.by: continue
             s = P.by[i]; t, k, line = s["text"], 0, ""
             for a, b, form in L:
                 if self.only in (None, form): line += esc(t[k:a]) + f"<b><u>{esc(t[a:b])}</u></b>"; k = b
             state, parts = P.shown(s); page = P.label(s["pages"][0]) if len(s["pages"]) == 1 else P.labels(s); self.rows.append(to + i)
-            cell = lambda x, w: f'<td width="{w}%"><a href="{to}{i}" style="color:{night.ink()}; text-decoration:none">{x}</a></td>'
+            cell = lambda x, w: f'<td width="{w}%">{night.link(to + i, x)}</td>'
             out.append("<tr>" + cell(page + ("<br>" + "注" if s["kind"] == "note" else ""), 8) + cell(line + esc(t[k:]), 46) + cell("" if state in ("raw", "ref") else esc(pages.plain(parts)) + (f"<sup>{'私訳'}</sup>" if state == "mine" else ""), 46) + "</tr>")
         return '<table width="100%" cellpadding="6" cellspacing="0" border="0">' + "".join(out) + "</table>"
     def show_list(self, top=False):
-        esc = lambda t: t.replace("&", "&amp;").replace("<", "&lt;"); self.rows, out = [], []; F = {n: {i: L for i, L in f.items() if not self.only or any(x[2] == self.only for x in L)} for n, f in self.found.items()}; F = {n: f for n, f in F.items() if f}
+        esc = pages.esc; self.rows, out = [], []; F = {n: {i: L for i, L in f.items() if not self.only or any(x[2] == self.only for x in L)} for n, f in self.found.items()}; F = {n: f for n, f in F.items() if f}
         for n in sorted(F, key=lambda n: (n != self.first, -len(F[n]), n)):
             if self.wide:
                 try: x = papers.about(n, self.w.places)

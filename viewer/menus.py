@@ -1,10 +1,10 @@
 """What stands above the pages: the menu bar with everything the window can do, and the tool bar with what is used all the time.
 Both show the same actions. An entry is grey while it can do nothing; that is looked up when its menu opens, and undone when it closes, for its key must work in between."""
-import html, os
+import html
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QAction, QKeySequence
 from PySide6.QtWidgets import QComboBox, QDialog, QLabel, QLineEdit, QMenu, QSizePolicy, QTextBrowser, QToolBar, QToolButton, QVBoxLayout, QWidget
-import night, papers, work
+import night, pages, papers, work
 
 
 EDGE = 16  # room at the left and the right end of what stands above and below the pages: at the edge of the screen it is hard to see
@@ -17,7 +17,7 @@ class Sheet(QDialog):
         self.text.setHtml("<table width='100%' cellpadding='5'>" + "".join(f"<tr><td width='34%'><b>{html.escape(a)}</b></td><td>{html.escape(b)}</td></tr>" if b else f"<tr><td colspan='2'><br><b>{html.escape(a)}</b></td></tr>" for a, b in rows) + "</table>")
 
 class Bars:
-    def __init__(self, w, have):
+    def __init__(self, w):
         self.w = w; self.able, self.menus = {}, []; act = self.act
         self.corner = edge(); w.menuBar().setCornerWidget(self.corner, Qt.TopLeftCorner)  # held here, or it is gone at once
         # the paper
@@ -109,4 +109,4 @@ class Bars:
     def key(self, a, more=""): t, _, shown = a.text().partition("\t"); return t, "、".join(dict.fromkeys(filter(None, [shown, more] + [k.toString() for k in a.shortcuts()])))
     def keys(self): self.sheet = Sheet(self.w, "キーの一覧", self.list_keys(), (440, 640)); self.sheet.show()
     def about(self):
-        self.sheet = Sheet(self.w, "余師について", [("余師", "対訳を通した脱中心化"), ("翻訳", "PLaMo 8B／2B"), ("文字認識", "Surya"), ("組版", "Typst"), ("画面", "Qt（PySide6）、PyMuPDF")], (400, 240)); self.sheet.show()
+        self.sheet = Sheet(self.w, "余師について", [(pages.where.NAME + " " + pages.where.VERSION, "対訳を通した脱中心化"), ("翻訳", "PLaMo 8B／2B"), ("文字認識", "Surya"), ("組版", "Typst"), ("画面", "Qt（PySide6）、PyMuPDF")], (400, 240)); self.sheet.show()
