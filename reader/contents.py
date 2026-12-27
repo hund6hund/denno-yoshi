@@ -208,7 +208,10 @@ def headings(doc):
         t = tidy(s["text"]); a = E[-1] if E else None
         if a and kind(a["text"])[1] == a["text"] and kind(a["text"])[0] and not kind(t)[0] and at[s["id"]] == at[a["id"]] + 1 and s["pages"][0] == a["page"]: a["text"] = a["text"].rstrip(".:") + ": " + t if kind(a["text"])[0] in ("part", "chapter") else a["text"] + " " + t; continue
         E.append(dict(text=t, page=s["pages"][0], id=s["id"]))
-    return deepen(E)
+    deepen(E); big = [e["text"].isupper() for e in E]
+    if not any(kind(e["text"])[0] for e in E) and sum(big) > 2 and big[-1] and sum(big) < len(E) - 1:  # "LINKED ECOLOGIES", under it "Definitions": told apart by the capitals alone
+        for k, e in enumerate(E): e["level"] = 1 if big[k] or not any(big[:k]) else 2
+    return E
 
 def kept(folder, doc):
     """read(), kept in the folder of the paper until its reading or these rules change"""

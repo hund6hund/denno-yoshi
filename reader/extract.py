@@ -71,7 +71,7 @@ def read_rows(page, pno, dropped=None):
                     if unicodedata.combining(ch) and chars:
                         chars[-1][0] = unicodedata.normalize("NFC", chars[-1][0] + ch); continue
                     chars.append([ch, c["bbox"][0], c["bbox"][2], sup])
-                    if ch != " " and not sup: sizes[(round(s["size"], 1), bool(s["flags"] & 16), bool(s["flags"] & 2))] += 1
+                    if ch != " " and not sup: sizes[(round(s["size"], 1), bool(s["flags"] & 16 or s["font"].endswith("-b")), emphasis.slanted(s))] += 1
             if not sizes: drop(line, "行から離れた上付きの文字"); continue
             segs.append(dict(page=pno, y=base, y0=line["bbox"][1], y1=line["bbox"][3], chars=chars, sizes=sizes))
     segs.sort(key=lambda r: (r["y"], r["chars"][0][1]))
@@ -115,6 +115,8 @@ def read_rows(page, pno, dropped=None):
     for r in rows:
         while r["chars"][0][0] == " ": r["chars"].pop(0)
         while r["chars"][-1][0] == " ": r["chars"].pop()
+        k = next((k for k, c in enumerate(r["chars"]) if not (c[3] is True and c[0].isdecimal())), 0)
+        if 0 < k < 4 and r["chars"][k][0] != " ": r["chars"].insert(k, [" ", r["chars"][k - 1][2], r["chars"][k][1], False])  # "33The literature": the number of a note, set without a blank
         n = sum(r["sizes"].values())
         by = Counter()
         for (size, _, _), k in r["sizes"].items(): by[size] += k
@@ -700,6 +702,22 @@ def refers(rows, n):
         if str(n) in "".join(c[0] if c[3] else " " for c in r["chars"]).split(): return True
     return False
 
+def lists_books(rows, i, body):
+    """Is this line the heading of the bibliography? It may be set like the text: then it is in capitals, or what follows is smaller."""
+    r = rows[i]; return bool(LITERATURE.fullmatch(r["text"])) and (r["bold"] or r["size"] > body + 0.3 or r["text"].isupper() or i + 1 < len(rows) and rows[i + 1]["size"] < r["size"] - 0.4)
+
+def set_apart(rows, i, body, step):
+    """A heading of the size of the text, in a PDF that is no scan: all capitals or all slanted, with space above and below; it may have two or three lines."""
+    look = lambda r: "" if abs(r["size"] - body) > .3 or r["bold"] or "kind" in r and r["kind"] not in ("heading", "body", "quote") else "capitals" if r["text"].isupper() and sum(c.isalpha() for c in r["text"]) > 3 else "slanted" if r["italic"] else ""
+    how = look(rows[i]); a = b = i
+    if not how: return ""
+    near = lambda x, y: look(x) == look(y) == how and y["y"] - x["y"] < step * 1.3
+    while a and near(rows[a - 1], rows[a]): a -= 1
+    while b + 1 < len(rows) and near(rows[b], rows[b + 1]): b += 1
+    t = " ".join(r["text"] for r in rows[a:b + 1])
+    if b - a > 2 or b + 1 == len(rows) or rows[b + 1]["y"] - rows[b]["y"] < step * 1.3 or a and rows[a]["y"] - rows[a - 1]["y"] < step * 1.4: return ""
+    return how if re.match(r"(?:\S{1,4}\s+)?[A-ZÄÖÜÉ„»“][^\W\d_]", t) and not re.search(r"[.,;:–-]$", t) and sum(c.isalpha() for c in t) > len(t) * .6 else ""
+
 def heading_line(rows, i, left, right, step):
     """A heading that a scan shows as ordinary text: a short line at the margin with space above and below."""
     r = rows[i]; t = r["text"]
@@ -784,6 +802,8 @@ def classify(pages, edits, imaged=False):
     if not sizes: return labels, 0, None
     body = sizes.most_common(1)[0][0]
     forced = rows_forced(pages, edits)
+    try: gaps = 0 if scan else line_step({p: [r for r in rows if abs(r["size"] - body) < .3] for p, rows in live.items()})  # usual distance of the lines
+    except IndexError: gaps = 0  # hardly any whole line
     titled, back = False, False  # back: abstract, author's address
     begun = False
     expected, literature, started, ended = 1, False, False, False  # ended: past the bibliography
@@ -792,7 +812,7 @@ def classify(pages, edits, imaged=False):
         first, listed = None, literature
         for i, r in enumerate(rows if not closing else []):
             above = rows[i - 1] if i else None
-            if LITERATURE.fullmatch(r["text"]) and (r["bold"] or r["size"] > body + 0.3): listed = True
+            if lists_books(rows, i, body): listed = True
             elif r["bold"] or r["size"] > body + 0.3 or BACK.match(r["text"]): listed = False
             if forced.get(id(r), "note") != "note": continue
             # the second line of a book in the bibliography ("of California", "12 (3), 4") is no note
@@ -846,9 +866,11 @@ def classify(pages, edits, imaged=False):
                 continue
             small, big = r["size"] < body - 0.4, r["size"] > (body * 1.1 if scan else body + 0.3)
             if literature and BACK.match(r["text"]): literature = False
-            if f: r["kind"] = f; started |= f == "body"
+            if f:
+                r["kind"] = f; started |= f == "body"
+                if f == "heading": literature = bool(LITERATURE.fullmatch(r["text"])); ended |= literature
             elif ended and big and INDEX.fullmatch(r["text"]): r["kind"], literature = "heading", True  # listed, not translated
-            elif LITERATURE.fullmatch(r["text"]) and (r["bold"] or big): r["kind"], literature, ended = "heading", True, True
+            elif lists_books(rows, i, body) and (r["bold"] or big or not scan or r["text"].isupper()): r["kind"], literature, ended = "heading", True, True
             elif scan and i and rows[i - 1]["kind"] == "heading" and not started and re.match(r"(Von|By|Par)\s+[A-ZÄÖÜ]", r["text"]): r["kind"] = "front"
             elif scan and i and r["x0"] > left + 25 and (rows[i - 1].get("epigraph") or rows[i - 1]["kind"] == "heading" and r["text"][0] in OPEN):
                 r["kind"], r["epigraph"] = "quote", True
@@ -874,6 +896,9 @@ def classify(pages, edits, imaged=False):
                 back = titled and bool(BACK.fullmatch(r["text"].strip(" :")))
                 if titled and not re.match(r"(\d+|[IVX]+)\.(?:\s|$)", r["text"]): r["doubt"].append("前後から離れた短い行を見出しと見た")
             elif back: r["kind"] = "front"
+            elif not scan and started and gaps and (how := set_apart(rows, i, body, gaps)):
+                r["kind"], r["apart"] = "heading", how; literature = False
+                if how == "slanted": r["doubt"].append("斜体の離れた行を見出しと見た")
             elif literature: r["kind"] = "literature"
             elif small and ended or not started and (small or r["italic"]): r["kind"] = "front"
             elif small and scan and not set_off(rows, i, left, step): r["kind"] = "body"; started = True
@@ -1023,7 +1048,7 @@ def paragraphs(pages, edits):
                 elif kind == "front":  # an abstract runs on, an address or a list of names does not
                     new = not same_page or gap > height * 1.6 or abs(r["size"] - tail["size"]) > 0.3 or bool(BACK.match(r["text"])) or "@" in r["text"] \
                           or short_line(tail, rows) and not r["text"][:1].islower() and not tail["text"].endswith("-")
-                elif kind == "heading": new = not same_page or gap > height * 1.7 or abs(r["size"] - tail["size"]) > 0.3 or bool(re.match(r"(?:[a-h]|[IVX]+)[.)]\s+[A-ZÄÖÜ„»“]", r["text"]))
+                elif kind == "heading": new = not same_page or gap > height * 1.7 or abs(r["size"] - tail["size"]) > 0.3 or r.get("apart") != tail.get("apart") or bool(re.match(r"(?:[a-h]|[IVX]+)[.)]\s+[A-ZÄÖÜ„»“]", r["text"]))
                 elif kind == "literature": new = r["x0"] <= min(x["x0"] for x in rows if x["kind"] == kind) + 3
             e = find_row_edit(edits, ("pjoin", "psplit"), r)
             if e: new, doubt = e == "psplit" or q is None, []

@@ -153,7 +153,7 @@ def literature(doc):
     out, last = [], ""
     for s in doc["sentences"]:
         if s["kind"] != "literature": continue
-        t = s["text"]
+        t = re.sub(r"(?<=\d\.)(?=“)", " ", s["text"].replace("‘‘", "“").replace("’’", "”"))  # quotation marks set as two single ones: 2005.‘‘The Sociology of Work’’
         if not s["first"] and out: out[-1] += " " + t; continue
         if m := re.match(r"[—–-]{2,}\s*[.,]?\s*", t): t = last + ". " + t[m.end():]
         else: last = re.split(r"\.\s|\s[“„\"»(]", t)[0]

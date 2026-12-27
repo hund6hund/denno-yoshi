@@ -3,7 +3,8 @@ kept in doc.json as s["em"] = [[from, to, "italic" or "spaced"], …], places in
 import functools, collections, difflib, re, statistics, sys, pymupdf
 import ink
 SPACED = re.compile(r"(?<!\S)(?:[^\W\d_] ){3,}[^\W\d_](?![^\W\d_])")
-SLANT = re.compile("ital|obli|kursiv|slant", re.I)
+SLANT = re.compile("ital|obli|kursiv|slant|-(?:b?i|ib|(?:bd|bold)?it)$", re.I)  # also "AdvTimes-i"
+COUNT = re.compile(r"(?:§\s?)?(?:\d+(?:\.\d+)*|[IVXivx]+|[a-z])[.)]?\s+(?:Kapitel\b\s*)?")  # the number before a heading
 
 def slanted(s): return bool(s["flags"] & 2 or SLANT.search(s["font"]))
 
@@ -71,7 +72,10 @@ def add(doc, pdf, seen=None, words=None):
     for s in doc["sentences"]: s["em"] = [e for e in get(s) if e[2] == "italic" or all(map(common, re.findall(r"[^\W\d_]+", s["text"][e[0]:e[1]])))]  # spaced letters are often badly recognised, and often a name
     par = {}
     for s in doc["sentences"]: par.setdefault((s["par"], s["kind"]), []).append(s)
-    whole = lambda s: sum(b - a for a, b, _ in s["em"]) > .85 * len(s["text"].strip(" .,;:!?"))
+    def whole(s):
+        n = COUNT.match(s["text"]) if s["kind"] == "heading" else None; n = n.end() if n else 0; left = len(s["text"][n:].strip(" .,;:!?"))
+        if n: s["em"] = [[max(a, n), b, k] for a, b, k in s["em"] if b > n]  # the number is often set upright
+        return bool(left) and sum(b - a for a, b, _ in s["em"]) > (.6 if drawn and n else .85) * left  # a picture does not show every slanted letter
     for S in par.values():  # a heading or a whole paragraph in italics is set so, nothing in it is stressed
         if all(map(whole, S)) and (S[0]["kind"] != "body" or len(S) > 1): [s.update(em=[]) for s in S]
     doc["emphasis"] = "ink" if drawn else "read"; return doc
