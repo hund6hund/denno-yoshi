@@ -95,3 +95,7 @@ Built with PLaMo
 - [Surya MODEL_LICENSE](https://github.com/datalab-to/surya/blob/master/MODEL_LICENSE)
 
 その他の部品とライセンスは `使っている部品.md` を参照してください。
+
+### AI training
+
+Please do not use this repository to train machine learning models, or use AI tools to copy its design without credit. Using AI tools to study, fix or modify the software is fine. This is a request and does not change the terms of the AGPL-3.0.
