@@ -1,6 +1,6 @@
 """Scans whose letters lie beside the print. A line has three places: where its letters are said to stand (the text layer, which may run far
 off the page), where the reading put it (doc.json: such lines squeezed to the margins), and where it is printed. The window shows the last one."""
-import re, statistics
+import itertools, operator, re, statistics
 import pymupdf
 Z = 1.5  # dots per point
 mid = lambda b: (b[1] + b[3]) / 2
@@ -57,7 +57,10 @@ def fit(page, L, rects):
     def fits(d): return sum(sum(ink[max(0, int(m + d - half)):max(0, int(m + d + half) + 1)]) for m in mids)
     dy = max(range(round(-7 * Z), round(7 * Z) + 1), key=lambda d: (fits(d), -abs(d)))
     def ends(r):
-        a, b = max(0, int(r[1] * Z + dy + 2)), min(H, int(r[3] * Z + dy - 2)); col = lambda x: D[a * S + x:b * S + x:S].count(1); cols = [x for x in range(left, right) if col(x) > 1]
+        a, b = max(0, int(r[1] * Z + dy + 2)), min(H, int(r[3] * Z + dy - 2))
+        if b - a > 255 or right <= left: many = {x: D[a * S + x:b * S + x:S].count(1) for x in range(left, right)}; col = many.get
+        else: many = sum(int.from_bytes(D[y * S + left:y * S + right], "little") for y in range(a, b)).to_bytes(right - left, "little"); col = lambda x: many[x - left]  # all columns at once
+        cols = [x for x in range(left, right) if col(x) > 1]
         if not cols: return None
         end = cols[-1]; thin = [x for x in range(end + 1, min(right, end + int(6 * Z))) if col(x)]  # the hyphen at the end of a line is a single row of dots
         return cols[0] / Z, ((thin[-1] if len(thin) > 1 else end) + 1) / Z
@@ -102,7 +105,7 @@ def words(page, L, slant=False):
     for j, x in enumerate(L): lines.setdefault(x[3], []).append(j)
     def measure(w, I, seg, a, C):
         if not C: return (None, None)
-        q = [sum(c * c for c in X[seg[0] + 29:seg[1] + 35]) for X in C]; return q[6] / max(1, q[2]), SHEARS[q.index(max(q))]
+        q = [X[min(seg[1] + 35, len(X) - 1)] - X[seg[0] + 29] for X in C]; return q[6] / max(1, q[2]), SHEARS[q.index(max(q))]
     for js in lines.values():
         r = [L[j] for j in js]; ws = split(r); ways = [ws]; one = joined(r, ws); ways += [one] * (len(one) < len(ws))
         if not ws: continue
@@ -120,6 +123,7 @@ def words(page, L, slant=False):
         C = []
         if slant:
             for h in SHEARS: C.append(sum(v << 8 * (32 - round(h * ((y1 - y0) / 2 - y))) for y, v in enumerate(I)).to_bytes(b - a + 70, "little"))  # the columns counted along a slanted line
+            C = [list(itertools.accumulate(map(operator.mul, X, X), initial=0)) for X in C]  # their squares, added up from the left: what lies between two places is one minus the other
         width = lambda w: r[w[-1]][0][2] - r[w[0]][0][0] - sum(r[j][0][0] - r[i][0][2] for i, j in zip(w, w[1:]) if j > i + 1); fits = []
         for ws in ways:
             if len(gaps) < len(ws) - 1: continue

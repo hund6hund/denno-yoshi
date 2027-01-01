@@ -16,10 +16,10 @@ function start(file, ...args) { // its own small window, minimised, as if starte
 }
 async function ready() {
   if (await answers(VIEWER + "/ping")) return;
-  if (APP) Zotero.Utilities.Internal.exec(APP, []).catch(e => Zotero.logError(e)); // installed: a program of its own
+  if (APP) Zotero.Utilities.Internal.exec(APP, APP.endsWith("pythonw.exe") ? [HOME + "\\viewer\\app.py"] : []).catch(e => Zotero.logError(e)); // installed: a program of its own
   else start("viewer\\start-viewer.cmd"); // the window starts PLaMo itself when it is needed
   for (let n = 0; n < 60; n++) { await Zotero.Promise.delay(500); if (await answers(VIEWER + "/ping")) return; }
-  throw new Error("余師の窓が開きませんでした。" + (APP || HOME + "\\viewer\\start-viewer.cmd") + " を開いて確かめてください。");
+  throw new Error("余師の窓が開きませんでした。" + (APP ? "電脳余師" : HOME + "\\viewer\\start-viewer.cmd") + " を開いて確かめてください。");
 }
 async function send(data) {
   const r = await fetch(VIEWER + "/zotero", { method: "POST", headers: { "X-Reader": "1" }, body: JSON.stringify(data) }), a = await r.json();

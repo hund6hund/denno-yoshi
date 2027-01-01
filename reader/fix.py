@@ -2,9 +2,10 @@
 One JSON line in, one out."""
 import json, os, sys
 HERE = os.path.dirname(os.path.abspath(__file__)); sys.path[:0] = [HERE, os.path.dirname(HERE)]
-import contents, refer, review, translate
+import contents, epub, refer, review, translate
 
 class Stale(Exception): pass
+class Nothing(Exception): pass
 PAPERS = {}
 
 def stamp(folder): return tuple(os.path.getmtime(f) if os.path.exists(f) else 0 for f in (os.path.join(folder, n) for n in ("doc.json", "edits.json")))
@@ -31,7 +32,16 @@ def letter(s, page, x, y):
     while at and full[at - 1][0] != " ": at -= 1
     return sum(c[0] not in review.BLANK for c in full[:at])
 
+def book(folder):
+    """-> an EPUB, whose PDF was made by epub.py, or None"""
+    d = translate.read(os.path.join(folder, "doc.json")); return d.get("epub")
+
+class Book:
+    """An EPUB read again: only settled() asks for it"""
+    def __init__(self, path, folder): self.folder, self.doc = folder, epub.build(path, folder, True)
+
 def do(q):
+    if q["op"] == "build" and (path := book(q["folder"])): S, lost = settled(q, Book(path, q["folder"])); PAPERS.clear(); return dict(ok=True, id=None, lost=lost)
     old = PAPERS.get(q["folder"], (None,))[0]; p = paper(q["folder"])
     if q["op"] == "word":  # kept at once; the paper is read again ("build") when the reader pauses, since choices come in rows
         change(p, q); PAPERS[q["folder"]] = p, stamp(q["folder"]); return dict(ok=True)
@@ -48,6 +58,7 @@ def several(q, p):
     for x in q["list"]:
         try: out.append(dict(ok=True, place=change(p, x)))
         except Stale: out.append(dict(why="stale"))
+        except Nothing: out.append(dict(why="nothing"))
         except (ValueError, KeyError, IndexError, StopIteration) as e: out.append(dict(why=repr(e)[:200]))
     if not any(x.get("ok") for x in out): PAPERS[q["folder"]] = p, stamp(q["folder"]); return dict(why=out[0]["why"], list=out)
     p.rebuild(); S, lost = settled(q, p)
@@ -58,6 +69,9 @@ def several(q, p):
 def change(p, q):
     """One correction, kept in edits.json. -> where the sentence begins that it was made to"""
     S, op, s = p.doc["sentences"], q["op"], None
+    if op == "lines":
+        if not p.missing(q["page"]): raise Nothing
+        return None
     if op == "undo": e = dict(op="undo")
     elif op == "word": e = dict(op=op, word=q["word"])
     elif op == "label": e = dict(op="label", page=q["page"], label=q["label"])
@@ -85,6 +99,7 @@ def change(p, q):
             rows = {(r[2], r[4]) for r in s["rects"] if r[0] == q["page"]}; hit = [l for l in p.lines([s["id"]]) if l["page"] == q["page"] and any(a - 1 <= q["y"] <= b + 1 and a - 1 <= l["y"] <= b + 1 for a, b in rows)]
             if not hit: raise ValueError("line")
             l = min(hit, key=lambda l: abs(l["y"] - q["y"])); e = dict(op="row", ids=[s["id"]], page=l["page"], x=l["x"], y=l["y"])
+        elif op == "delete": e = dict(op=op, id=s["id"])
         elif op == "letters": e = dict(op=op, id=s["id"], text=q["new"])
         else: raise ValueError(op)
     p.change(e); return s and s["anchor"]
@@ -106,5 +121,6 @@ if __name__ == "__main__":
         q = json.loads(line)
         try: a = do(q)
         except Stale: a = dict(why="stale")
+        except Nothing: a = dict(why="nothing")
         except (Exception, SystemExit) as e: a = dict(why=repr(e)[:200])
         out.write(json.dumps(dict(a, n=q.get("n")), ensure_ascii=False) + "\n"); out.flush()

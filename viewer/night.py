@@ -1,6 +1,6 @@
 """Night: the window and both pages dark. By day everything is left to Windows."""
 from PySide6.QtCore import Qt
-from PySide6.QtGui import QColor, QPalette
+from PySide6.QtGui import QColor, QImage, QPalette
 from PySide6.QtWidgets import QApplication
 on = False
 INK, PAPER, WINDOW, FIELD = "#d2cec6", "#1c1c1c", "#2b2b2b", "#202020"  # neither pure white nor pure black: white letters on black seem to glow
@@ -16,6 +16,15 @@ def tint(p, thin=True):
         if thin: p.gamma_with(1.8)
         p.tint_with(int(INK[1:], 16), int(PAPER[1:], 16))
     return p
+_bolder = None
+def letters(data, w, h):
+    """The picture jtypeset makes of some letters, on nothing. At night their fine strokes, which cover a pixel only in part, are drawn nearer to full, as tint() does on a page."""
+    if on:
+        global _bolder
+        import numpy as np
+        if _bolder is None: _bolder = (255 * (np.arange(256) / 255) ** (1 / 1.8) + .5).astype(np.uint8)
+        a = np.frombuffer(data, np.uint8).reshape(-1, 4).copy(); a[:, 3] = _bolder[a[:, 3]]; data = a.tobytes()
+    return QImage(data, w, h, w * 4, QImage.Format_ARGB32)
 def set(yes):
     global on
     on = yes; app = QApplication.instance(); app.styleHints().setColorScheme(Qt.ColorScheme.Dark if yes else Qt.ColorScheme.Unknown)

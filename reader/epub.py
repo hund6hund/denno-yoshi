@@ -16,12 +16,12 @@ import pymupdf
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 if os.path.dirname(HERE) not in sys.path: sys.path.insert(0, os.path.dirname(HERE))
-import contents, disk, extract, refer
+import contents, disk, extract, given, refer
 from setting import BOLD, BREAK, ITALIC, RAISED, TIE, Fonts, divide, lines
 
 class Say(Exception): """A sentence for the reader"""
 
-SET = 3  # how the left side is set: goes up when that changes
+SET = 4  # how it is read and set: goes up when that changes, and a book of before is read again
 FULL, SHEET = 5200, 2600  # letters: more than any printed page has; as many as go on a sheet of our own
 VOID = set("br hr img meta link input col area base wbr source track param embed".split())
 BLOCK = set("p h1 h2 h3 h4 h5 h6 li blockquote div section article aside header footer main nav figure figcaption table caption tr dl dt dd ol ul pre body address center hr".split())
@@ -186,6 +186,10 @@ class Flow:
             self.k, self.file = k, f; root = Tree(decode(book.zip.read(f))).root; self.style = book.styles(f, root); self.cur = Block(k); self.first[f] = len(self.blocks)
             body = next((e for e in root.all() if e.tag == "body"), root); self.walk(body, 0); self.flush(None)
             if self.cur.breaks and self.blocks and self.blocks[-1].k == k: b = self.blocks[-1]; b.breaks += [(len(b.chars), x) for _, x in self.cur.breaks]  # an empty page at the end
+    def files(self):
+        per = {}
+        for b in self.blocks: per.setdefault(b.k, []).append(b)
+        return list(per.values())
     def flush(self, el, css=None):
         b = self.cur
         while b.chars and b.chars[-1][0] == " ": b.chars.pop()
@@ -246,6 +250,13 @@ QUOTE = re.compile(r"(?:block[-_]?)?quot|extract|^bq|^ext\d*$|epigraph|poem|vers
 FRONT = re.compile(r"cover|title-?page|half-?_?title|copyright|dedication|\btoc\b|contents|landmarks|\blo[it]\b|frontispiece|impressum", re.I)
 INDEX = re.compile(r"\s*(?:index(?:es)?|(?:\w+ )?index(?: of [\w ]+)?|(?:personen|sach|namen|stich\w*)?register)\s*", re.I)
 PAGE = re.compile(r"(?:page|pag|pg|seite)[-_]?0*(\d{1,4}|[ivxlc]{1,8})$", re.I)
+# What publishers call the rest. The names are their own, so one that may mean something else counts only in the right place: "ref" is left out, since it also stands on lists that are to be translated.
+CAPTION = re.compile(r"(?:fig(?:ure)?|img|image|illus\w*|photo|tab(?:le)?|abb|bild|tabellen?)?[-_]?(?:caption|captn|legende?|unterschrift|überschrift)s?(?:[-_]?\w{1,8})?|(?:fig(?:ure)?|img|image|illus\w*|photo|tab(?:le)?|abb|bild)[-_]?(?:cap|leg|title|txt|text|source|credit|note)s?\w?", re.I)
+BESIDE = re.compile(r"caps?\d?|cp|sources?|credits?|quellen?|fig(?:ure)?s?\d?|abb(?:ildung)?|illus\w*", re.I)  # only next to a picture, a table or another caption
+FIGURE = re.compile(r"\s*(?:fig(?:ure|\.)?|tab(?:le|elle|\.)|abb(?:ildung|\.)|plate|map|illustration|photo|bild|karte|schaubild|diagramm?|chart|graph|grafik)\s*(?:\d+|[ivxlc]+\b)(?:[.\-–]\d+)*[a-z]?\s*[.:–—|](?!\d)", re.I)
+NOTE = re.compile(r"(?:foot|end|chapter|ch|rear)[-_]?notes?(?:[-_]?\w{1,6})?|foot\w?\d?|fn\w?\d?|notes\d?(?:[-_]\w{1,4})?|en\d?|(?:fu(?:ß|ss)note|endnote|anmerkung)(?:en)?\w?", re.I)
+AUTHOR = re.compile(r"(?:(?:ch|chap|chapter|art|article|contrib\w*)[-_]?)?(?:au|aut|authors?|autor(?:en)?|byline|affil\w*|doi|abstract\w*|keywords?|contributors?)\w?\d?(?:[-_]\w{1,3})?", re.I)  # at the beginning of a chapter
+SPOKEN = re.compile(r"(?:\w+[-_])?(?:attrib\w*|autor|author|source|quelle)\w?\d?", re.I)  # whose words the quotation above is
 SIGN = re.compile(r"\d{1,4}[a-z]?|[*†‡§¶#]{1,4}|[a-z]")
 
 def roman(t):
@@ -271,16 +282,35 @@ def find_pages(F):
         b.breaks = out
     return how if any(b.breaks for b in F.blocks) else None
 
+def names(e, up=2):
+    """What a paragraph is called, and the boxes that hold little more than it; figCaption as fig-Caption"""
+    out = []
+    while e and up >= 0 and e.tag not in ("body", "html", "section", "article", "main"):
+        out += [re.sub(r"(?<=[a-z])(?=[A-Z])", "-", c) for c in e.get("class").split()]; e = e.up; up -= 1
+        if e and len(e.text()) > 1500: break
+    return out
+
+def called(F):
+    """The kinds that only the names of the paragraphs tell, where nothing plainer has told them"""
+    for B in F.files():
+        for n, b in enumerate(B):
+            if b.kind not in ("body", "quote") or not b.text().strip(): continue
+            t = b.text(); own = names(b.el, 0); L = names(b.el); types = set().union(*(x.types() for x in b.el.chain())) if b.el else set(); near = [x for x in B[max(0, n - 1):n + 2] if x is not b]; was = next((x.kind for x in reversed(B[:n]) if x.text().strip()), None)
+            pictured = any(x.img and not x.chars or x.kind == "figure" for x in near)
+            if len(t) < 1500 and (any(CAPTION.fullmatch(c) for c in L) or pictured and (FIGURE.match(t) or any(BESIDE.fullmatch(c) for c in own))): b.kind = "figure"
+            elif types & {"footnote", "endnote", "rearnote"} or any(NOTE.fullmatch(c) for c in own): b.kind = "note"
+            elif was == "quote" and len(t) < 200 and any(SPOKEN.fullmatch(c) for c in own): b.kind = "quote"
+            elif was in ("heading", "front") and (len(t) < 200 or any("abstract" in c.lower() for c in own)) and any(AUTHOR.fullmatch(c) for c in own): b.kind = "front"
+
 def kinds(F):
     book, toc = F.book, {}
     for f, i, words in book.toc: toc.setdefault(f, []).append((i, words))
-    index = {id(b): n for n, b in enumerate(F.blocks)}; per = {}
-    for b in F.blocks: per.setdefault(b.k, []).append(b)
+    index = {id(b): n for n, b in enumerate(F.blocks)}
     size = Counter()
     for b in F.blocks: size[round(b.css.get("inset", 0), 1)] += len(b.chars)
     base = size.most_common(1)[0][0] if size else 0
-    for k, B in per.items():
-        f = book.files[k]; label = next((w for i, w in toc.get(f, []) if not i), "") or (toc.get(f, [("", "")])[0][1]); stem = re.sub(r"^[\d_\W]+|[\d_\W]+$", "", posixpath.splitext(posixpath.basename(f))[0])
+    for B in F.files():
+        f = book.files[B[0].k]; label = next((w for i, w in toc.get(f, []) if not i), "") or (toc.get(f, [("", "")])[0][1]); stem = re.sub(r"^[\d_\W]+|[\d_\W]+$", "", posixpath.splitext(posixpath.basename(f))[0])
         whole = " ".join({t for e in (B[0].el.chain() if B[0].el else ()) if e.tag in ("body", "section", "article", "div") for t in e.types()} | {book.guide.get(f, "")})
         short = sum(len(b.chars) for b in B) < 60000 and not re.search(r"bodymatter|chapter", whole)
         front = short and (bool(FRONT.search(whole)) or bool(FRONT.fullmatch(stem)) or stem.lower() in ("title", "half", "halftitle", "nav", "fm_title") or bool(FRONT.fullmatch(label.split(" page")[0].strip())))
@@ -308,7 +338,33 @@ def kinds(F):
             else: b.kind = "body"
         rows = [b for b in B if b.kind == "figure" and b.cell]
         if rows and statistics.median(len(b.chars) for b in rows) > 150:  # a table that only holds paragraphs in their places
-            for b in rows: b.kind = "body"
+            for b in rows: b.kind = "note" if any(NOTE.fullmatch(c) for c in names(b.el)) else "body"
+    called(F)
+
+def unlinked(F, notes):
+    """The same where nothing leads from one to the other: the raised numbers of a chapter and the notes at its end, if both count on in the same way"""
+    B = F.blocks; index = {id(b): n for n, b in enumerate(B)}; linked = {B[m].k for m in notes} | {B[n].k for x in notes.values() for n, _ in x["refs"]}
+    for L in F.files():
+        if L[0].k in linked: continue
+        head = max((n for n, b in enumerate(L) if b.kind == "heading" and extract.NOTES.fullmatch(b.text().strip())), default=-1); found, want = [], 1
+        for n, b in enumerate(L):
+            m = re.match(r"\s*[\[(]?(\d{1,3})(?:[\])]|\s*\.|\s|$)", b.text())
+            if m and (b.kind == "note" or n > head >= 0) and want <= int(m[1]) < want + 3: want = int(m[1]); found.append((n, want)); want += 1
+        if not found: continue
+        at, want = {}, 1
+        for b in L[:head if head >= 0 else found[0][0]]:
+            if b.kind in ("note", "front"): continue
+            for m in re.finditer(r"\d{1,3}", b.text()):
+                a, z = m.span()
+                if want <= int(m[0]) < want + 3 and all(c[1] & RAISED for c in b.chars[a:z]) and not (z < len(b.chars) and b.chars[z][1] & RAISED and b.chars[z][0].isalnum()): want = int(m[0]); at[want] = index[id(b)], a, z; want += 1
+        if len(at.keys() & {x for _, x in found}) < .8 * len(found): continue
+        for n, label in found:  # the number in one cell of a table, the note in the next
+            b, c = L[n], L[n + 1] if n + 1 < len(L) else None
+            if c and c.cell and len(b.text().strip()) < 6 and c.kind != "heading" and n + 1 not in dict(found): b.chars.append((" ", 0, c.chars[0][2])); b.breaks += [(at_ + len(b.chars), x) for at_, x in c.breaks]; b.chars += c.chars; c.chars, c.breaks = [], []
+        stop = next((n for n in range(found[-1][0] + 1, len(L)) if L[n].kind == "heading"), len(L))
+        for (n, label), z in zip(found, [n for n, _ in found[1:]] + [stop]):
+            if label not in at: continue
+            m = index[id(L[n])]; k, a, e = at[label]; notes[m] = note = dict(label=label, first=m, el=L[n].el, span=(m, m + z - n), refs=[(k, a)], whole=True); B[k].marks.append((a, e, note))
 
 def find_notes(F):
     """The numbers that lead to a note, and the notes: [dict(label, blocks, refs)]. A link back from the note looks just the same, so the one that begins a paragraph is the note's."""
@@ -324,6 +380,7 @@ def find_notes(F):
         returns = any(F.where.get(x["goal"], (None,))[0] is b for x in back.get(id(B[m]), []))
         if not (said or begins and (returns or raised) or raised and returns): continue
         note = notes.setdefault(m, dict(label=int(label) if label.isdecimal() else label, first=m, el=goal[2], span=F.span.get(l["goal"], (m, m + 1)), refs=[])); note["refs"].append((n, l["a"])); b.marks.append((l["a"], l["z"], note))
+    unlinked(F, notes)
     if not notes: return []
     begin = {}
     for m in notes: begin[B[m].k] = min(m, begin.get(B[m].k, m))
@@ -331,7 +388,7 @@ def find_notes(F):
     for m, note in sorted(notes.items()):
         z = m + 1; box = note["el"].tag in ("li", "aside", "div", "section", "dd", "tr")
         while z < len(B) and z not in notes and B[z].k == B[m].k and B[z].kind != "heading":
-            if not (z < note["span"][1] if box and note["span"][1] > m + 1 else B[z].el and B[z].el.up is B[m].el.up and B[z].el.get("class") and tuple(B[z].el.get("class").split()) not in plain): break
+            if not (z < note["span"][1] if note.get("whole") or box and note["span"][1] > m + 1 else B[z].el and B[z].el.up is B[m].el.up and B[z].el.get("class") and tuple(B[z].el.get("class").split()) not in plain): break
             z += 1
         note["blocks"] = list(range(m, z))
         for n in note["blocks"]: B[n].kind, B[n].note = "note", note
@@ -579,7 +636,8 @@ def keep_ids(sents, old, same):
 
 def read(path, folder): build(path, folder); refer.kept(folder)  # the references of a large book take a while: not while the window is waiting
 
-def build(path, folder):
+def build(path, folder, shown=False):
+    """shown: the paper is open in the window, and Windows lets nobody write over its PDF: the new one gets another name"""
     sha = hashlib.sha256(open(path, "rb").read()).hexdigest(); file = os.path.join(folder, "doc.json")
     try: old = json.load(open(file, encoding="utf-8"))
     except (OSError, ValueError): old = None
@@ -588,7 +646,7 @@ def build(path, folder):
     meta, text = F.book.meta, " ".join(b.text()[a:z] for b in B if b.kind == "body" for a, z in b.sents); lang = extract.detect_language(text)
     after = [em(b.css.get("text-indent")) > 0 for a, b in zip(B, B[1:]) if a.kind == b.kind == "body"]; told = sum(after) > .5 * len(after); was = None  # whether the book itself says so; one that holds its paragraphs apart by gaps does not
     for b in B: more = em(b.css.get("text-indent")) > 0; b.indent = (more or not told or "text-indent" not in b.css) if was == "body" else more and was not in (None, "heading", "front"); was = b.kind
-    os.makedirs(folder, exist_ok=True); pages = sheets(F, notes, bool(how)); pdf = os.path.join(folder, "original.pdf"); spots = draw(F, pages, pdf, lang)
+    os.makedirs(folder, exist_ok=True); pages = sheets(F, notes, bool(how)); pdf = os.path.join(folder, "original-2.pdf" if shown and os.path.basename((old or {}).get("pdf") or "") == "original.pdf" else "original.pdf"); spots = draw(F, pages, pdf, lang)
     sents, pars = [], {}
     def add(n):
         b = B[n]; par = pars.setdefault(("note", b.note["first"]) if b.note else n, len(pars))
@@ -617,7 +675,7 @@ def build(path, folder):
     res = dict(version=1, pdf=os.path.abspath(pdf), epub=os.path.abspath(path), set=SET, sha256=sha, title=meta.get("title") or next((s["text"] for s in sents if s["kind"] == "heading"), os.path.basename(path)), language=lang, language_by="auto", authors=None, body_size=LOOK["body"][0], next_id=nxt,
                pages=[dict(page=n, label=p["label"], how=how if p["label"] else "不明", chapter=p["chapter"], head=p["head"], even=p["even"]) for n, p in enumerate(pages, 1)], contents=tells, sentences=sents, emphasis="read", excluded=[dict(page=0, x=0, y=0, text=b.text(), why="注の見出し") for b in B if b.kind == "excluded"], note_problems=[],
                orphans=(old or {}).get("orphans", []) + [{k: v for k, v in s.items() if k in ("id", "text", "pages", "kind")} for s in lost], words=[], reading=dict(pages=0, poor=[]), righted=0, lost_edits=[])
-    disk.write(file, json.dumps(res, ensure_ascii=False)); return res
+    given.put(res, folder, given.stamp(folder)); return res
 
 if __name__ == "__main__":
     sys.stdout.reconfigure(encoding="utf-8"); path = sys.argv[1]; folder = sys.argv[2] if len(sys.argv) > 2 else os.path.join(HERE, "data", os.path.splitext(os.path.basename(path))[0])

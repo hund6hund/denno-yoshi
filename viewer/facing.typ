@@ -1,5 +1,5 @@
 // A right-hand page laid out like the original beside it: the same size of page, the text above, the notes at the foot,
-// every paragraph and every note beginning as high as on the left as long as there is room. For reading side by side; page.typ is for reading the translation alone.
+// every paragraph and every note beginning as high as on the left as long as there is room. For reading side by side; through.typ is for reading the translation alone.
 #let d = json(bytes(sys.inputs.data))
 #let main = ("Noto Serif CJK JP", "Noto Serif JP", "Yu Mincho").filter(f => f in d.fonts)
 #let latin = ("Palatino Linotype", ..main)
@@ -40,6 +40,7 @@
   if s.doubt { sym.wj + super(typographic: false, size: .6em, d.marks.doubt) }
   if s.warn { sym.wj + super(typographic: false, size: .5em, d.marks.warn) }
   if s.view != "" { sym.wj + super(typographic: false, size: .5em, s.view) }
+  if s.at("second", default: false) { sym.wj + super(typographic: false, size: .5em, if s.view != "" { h(.5em) } + "Konj.\u{a0}II") }
   if s.he { sym.wj + super(typographic: false, size: .5em, d.marks.he) }
   if s.across != none and not s.after { text(size: .7em)[〔#s.across〕] }
   for (k, n) in s.numbers.enumerate() { sym.wj + super(typographic: false, size: .6em, str(n) + if k + 1 < s.numbers.len() { "," }) }
@@ -47,11 +48,11 @@
   if s.state == "raw" or s.state == "ref" [ ]
 }
 #let scale(i) = if i.kind in ("quote", "note") and not i.foot { .9 } else { 1 }
-#let make(i, size, lead) = {
+#let make(i, size, lead) = if i.kind == "picture" { block(width: i.w * 1pt, height: i.h * 1pt, [#metadata((pdf: i.pdf, page: i.page, rect: i.rect, w: i.w, h: i.h))<picture>]) } else {  // the picture itself is put in by typeset.py
   let z = size * scale(i); let g = (x0: i.x0, x1: i.x1, size: z / 1pt, lead: lead)
   block(width: (i.x1 - i.x0) * 1pt, {
     set text(size: z, weight: if i.kind == "heading" { "bold" } else { "regular" })
-    set par(leading: lead * 1em, justify: not i.center, first-line-indent: if i.first and i.kind != "heading" and not i.center { (amount: 1em, all: true) } else { 0pt })
+    set par(leading: lead * 1em, justify: not i.center, first-line-indent: if i.first and i.kind not in ("heading", "figure") and not i.center { (amount: 1em, all: true) } else { 0pt })
     set align(if i.center { center } else { left })
     par({ if i.n != none { super(typographic: false, size: .75em, str(i.n)); h(.4em) }; i.sentences.map(s => sentence(s, g)).join() })
   })
@@ -61,10 +62,13 @@
 #let fit(items, tries, shift) = {
   let last = none
   for (size, lead, limit) in tries {
-    let y = 0.0; let at = ()
-    for i in items { y = calc.max(y, i.y + shift); at.push(y); y += measure(make(i, size, lead)).height / 1pt + lead * size / 1pt }
-    last = (size: size, lead: lead, at: at, end: y)
-    if y <= limit { return last }
+    let y = 0.0; let at = (); let col = 0; let end = 0.0
+    for i in items {
+      if i.at("col", default: 0) != col { col = i.col; y = 0.0 }  // the other page of a spread
+      y = calc.max(y, i.y + shift); at.push(y); y += measure(make(i, size, lead)).height / 1pt + lead * size / 1pt; end = calc.max(end, y)
+    }
+    last = (size: size, lead: lead, at: at, end: end)
+    if end <= limit { return last }
   }
   last
 }

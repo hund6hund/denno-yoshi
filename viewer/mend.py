@@ -4,8 +4,8 @@ import pymupdf
 from PySide6.QtCore import QObject, QProcess, Qt, QTimer, Signal
 from PySide6.QtGui import QImage, QKeySequence, QPixmap, QShortcut
 from PySide6.QtWidgets import QDialog, QLabel, QLineEdit, QTextBrowser, QVBoxLayout
-import night, pages, reread, slips, translate, work
-KINDS = {"body": "本文", "quote": "引用", "heading": "見出し", "note": "注", "literature": "文献", "figure": "図表", "front": "要旨・著者名など", "excluded": "外す"}
+import epub, night, pages, reread, slips, translate, upright_pdf, work
+KINDS = {"body": "本文", "quote": "引用", "heading": "見出し", "note": "注", "literature": "文献", "figure": "図表", "front": "要旨・著者名など"}
 FLAT = ("letters", "word", "ok", "label", "kind", "row")  # the sentences stay what they are
 PLAIN = {"body", "quote", "heading", "literature", "figure", "front"}  # these stand in the same place of the page, whichever it is
 
@@ -82,13 +82,18 @@ class Mend(QObject):
     def catch_up(self, folder):
         """Something was corrected or read again, and the window was closed before the paper was built with it"""
         at = lambda n: os.path.getmtime(os.path.join(folder, n)) if os.path.exists(os.path.join(folder, n)) else 0
-        if max(at("edits.json"), at("reading.json")) > at("doc.json") and self.w.letters.folder != folder or self.w.paper.folder == folder and self.old(self.w.paper.doc): self.later(folder)
+        if max(at("edits.json"), at("reading.json")) > at("doc.json") and self.w.letters.folder != folder or self.w.paper.folder == folder and self.old(self.w.paper.doc): self.later(folder, QUIET if self.w.paper.epub else "")
     def old(self, doc):
-        """Read before the words were put right that are put right now"""
+        """Read before the words, or the lines of a rough scan, were put right that are put right now"""
+        if doc.get("epub") and doc.get("set") != epub.SET: return os.path.exists(doc["epub"])
+        if doc.get("upright"): return doc.get("made") != upright_pdf.version()
+        parts = [s["text"] for s in doc["sentences"] if s["kind"] == "body" and s["first"]]
+        if not doc.get("epub") and "straight" not in doc and sum(t[:1].islower() for t in parts) > max(9, .15 * len(parts)): return True  # paragraphs torn up on a rough scan
+        if not doc.get("epub") and "straight" not in doc and slips.quotes(doc["sentences"]): return True  # "Habermas4 These"
         return "righted" not in doc and slips.paper(doc["sentences"]) or not doc.get("epub") and "cases" not in doc and any(slips.INSIDE.search(s["text"]) for s in doc["sentences"] if s["kind"] not in ("literature", "figure"))
     def build(self):
         if self.busy(): return self.soon.start()
-        if self.stale: folder = next(iter(self.stale)); self.send(dict(folder=folder, op="build", said=self.stale.pop(folder))); self.said.emit("文字認識を直しています…")
+        if self.stale: folder = next(iter(self.stale)); self.send(dict(folder=folder, op="build", said=(s := self.stale.pop(folder)))); s == QUIET or self.said.emit("文字認識を直しています…")
         if self.stale: self.soon.start()
     def rest_now(self):
         """The program ends when nothing has been corrected for a while. What comes next starts a new one, even if this one is not gone yet"""
@@ -102,9 +107,11 @@ class Mend(QObject):
         if q["op"] != "word": self.unread, q["words"] = [x for x in self.unread if x["folder"] != q["folder"]], [x for x in self.unread if x["folder"] == q["folder"]]  # it is read with these
         plain = lambda x: {k: v for k, v in x.items() if k not in ("mine", "shows", "words", "list")}
         self.p.write((json.dumps({**plain(q), **({"list": [plain(x) for x in q["list"]]} if "list" in q else {})}, ensure_ascii=False) + "\n").encode())
-    def undoable(self):
+    def count(self):
+        """How many corrections of this paper can be taken back, those still on their way too"""
         P = self.w.paper; L = [x["op"] for q in self.asked if q["folder"] == P.folder for x in q.get("list") or [q] if x["op"] != "build"] + [x["op"] for x in self.held if x["folder"] == P.folder]
-        return self.steps.get(P.name, 0) + len(L) - 2 * L.count("undo") > 0
+        return self.steps.get(P.name, 0) + len(L) - 2 * L.count("undo")
+    def undoable(self): return self.count() > 0
     def undo(self):
         """The last correction; one that still waits is not even sent"""
         if not self.undoable(): return
@@ -124,11 +131,11 @@ class Mend(QObject):
         if a.get("ok"):
             if q["op"] == "word": self.unread.append(q); return self.later(q["folder"])
             if q.get("words") and self.stale.get(q["folder"]) == "": del self.stale[q["folder"]]  # they are in it already
-            self.unseen.append(q); q["list"], a["list"] = L, A; q["told"] = "{n}件は直せませんでした".format(n=len(back)) if back else "取り消しました" if L[-1]["op"] == "undo" else q.get("said") or "文字認識を直しました"; self.done.emit(q, a)
+            self.unseen.append(q); q["list"], a["list"] = L, A; q["told"] = "{n}件は直せませんでした".format(n=len(back)) if back else "取り消しました" if L[-1]["op"] == "undo" else "文字認識を補完しました" if L[-1]["op"] == "lines" else "削除しました" if L[-1]["op"] == "delete" or L[-1].get("kind") == "excluded" else q.get("said") or "文字認識を直しました"; self.done.emit(q, a)
         else:
             self.unread += q.get("words", [])
             if q["folder"] == self.w.paper.folder: self.show(self.w.paper); self.w.again()
-            self.said.emit("文字認識が変わりました。もう一度選択してください" if a.get("why") == "stale" else "直せませんでした")
+            self.said.emit("文字認識が変わりました。もう一度選択してください" if a.get("why") == "stale" else "抜けた行はありません" if a.get("why") == "nothing" else "直せませんでした")
     def gone(self, *_):
         while self.asked: self.answer(dict(why="gone"))
     def close(self, wait=True):
@@ -140,6 +147,7 @@ class Mend(QObject):
         self.stale.clear()
         if self.p and self.p.state() != QProcess.NotRunning: self.p.closeWriteChannel(); self.p.waitForFinished(20000)  # what is being written is finished
 
+READ, QUIET = "文字認識完了", " "  # an EPUB is read again without a word: nothing was recognised in it
 class Letters(QObject):
     """Reading a scan again with Surya, in ../reader/letters.py. PLaMo and Surya do not fit into the memory together: translations wait meanwhile."""
     COMMAND = [os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "reader", "letters.py")]
@@ -150,8 +158,11 @@ class Letters(QObject):
     def left(self):
         """How many pages of the open paper can still be read; none if it is no scan"""
         P, pdf = self.w.paper, self.w.pdf
-        if P.name not in self.scans: self.scans[P.name] = reread.scan(pdf)
-        return len(pdf) - (P.doc.get("reading") or {}).get("pages", 0) if self.scans[P.name] else 0
+        return len(pdf) - (P.doc.get("reading") or {}).get("pages", 0) if self.scanned() else 0
+    def scanned(self):
+        P = self.w.paper
+        if P.name not in self.scans: self.scans[P.name] = reread.scan(self.w.pdf)
+        return self.scans[P.name]
     def text(self): return None if not self.running else "このページで止めます…" if self.stopping else "文字認識中… {done}／{total}ページ".format(done=self.done, total=self.total)
     def tell(self): self.said.emit(self.text() or ""); self.changed.emit()
     def start(self):
@@ -175,7 +186,7 @@ class Letters(QObject):
         else: self.tell()
     def over(self, error):
         folder, self.folder, self.running = self.folder, None, False; self.tell()
-        if self.done: self.w.mend.later(folder, error if error else "文字認識完了")
+        if self.done: self.w.mend.later(folder, error if error else READ)
         else: self.said.emit(error if error else "停止しました")
     def stop(self):
         self.stopping = True
@@ -193,7 +204,7 @@ class Choose(QDialog):
         self.count, self.pic, self.why = QLabel(), QLabel(), QLabel(); self.pic.setAlignment(Qt.AlignCenter); self.pic.setMinimumHeight(110); self.pic.setAccessibleName("紙面のこの語")
         self.pdf, self.surya, self.none = (work.button("", f) for f in (lambda: self.take(self.word()["old"]), lambda: self.take(self.word()["new"]), lambda: self.take(""))); self.none.setText("消す")
         for b in (self.pdf, self.surya): b.setCheckable(True)
-        self.other = QLineEdit(); self.other.setPlaceholderText("ほかの綴り"); self.other.returnPressed.connect(lambda: self.other.text().strip() and self.take(self.other.text().strip()))
+        self.other = QLineEdit(); self.other.setPlaceholderText("ほかの綴り"); self.other.setAccessibleName("ほかの綴り"); self.other.returnPressed.connect(lambda: self.other.text().strip() and self.take(self.other.text().strip()))
         self.prev, self.next = work.button("前", lambda: self.step(-1)), work.button("次", lambda: self.step(1))
         for x in (self.count, self.pic, self.why): box.addWidget(x)
         box.addLayout(work.row(self.pdf, self.surya, self.none)); box.addWidget(self.other); box.addLayout(work.row(self.prev, self.next, work.button("閉じる", self.close)))
@@ -244,14 +255,14 @@ class Choose(QDialog):
 class Reading(QDialog):
     """What the reading is not sure of, the lines it left out, and one's own translations whose sentence is gone"""
     def __init__(self, window):
-        super().__init__(window); self.w = window; self.setWindowTitle("文字認識の確認"); self.resize(760, 620); box = QVBoxLayout(self); self.list = QTextBrowser(); self.list.setOpenLinks(False); f = self.list.font(); f.setFamilies(["Palatino Linotype", "Noto Serif JP", "Yu Mincho"]); f.setPointSize(11); self.list.setFont(f); box.addWidget(self.list); self.list.anchorClicked.connect(self.go); self.again, self.choose = work.button("", self.reread), work.button("", lambda: window.choose_words()); box.insertLayout(0, work.row(self.again, self.choose)); window.letters.changed.connect(self.buttons); self.fill()
+        super().__init__(window); self.w = window; self.setWindowTitle("文字認識の確認"); self.resize(760, 620); box = QVBoxLayout(self); self.list = QTextBrowser(); self.list.setAccessibleName("文字認識の確認"); self.list.setOpenLinks(False); f = self.list.font(); f.setFamilies(["Palatino Linotype", "Noto Serif JP", "Yu Mincho"]); f.setPointSize(11); self.list.setFont(f); box.addWidget(self.list); self.list.anchorClicked.connect(self.go); self.again, self.choose = work.button("", self.reread), work.button("", lambda: window.choose_words()); box.insertLayout(0, work.row(self.again, self.choose)); window.letters.changed.connect(self.buttons); self.fill()
     def fill(self):
         self.buttons(); P = self.w.paper; esc, link = pages.esc, night.link; S = P.doc["sentences"]
-        doubt = [s for s in S if s["doubt"] and not s["checked"]]; out = P.doc["excluded"]; lost = [m for i, m in P.store.mine.items() if i not in P.by]; self.counts = len(doubt), len(out), len(lost)
+        doubt = [s for s in S if P.doubts(s)]; out = P.doc["excluded"]; lost = [m for i, m in P.store.mine.items() if i not in P.by]; self.counts = len(doubt), len(out), len(lost)
         row = lambda to, page, t, why: f'<tr><td width="8%">{link(to, page)}</td><td width="56%">{link(to, esc(t))}</td><td width="36%">{link(to, esc(why))}</td></tr>'
         part = lambda name, L: f"<h3>{name}　{len(L)}</h3><table width='100%' cellpadding='4'>" + "".join(L) + "</table>"
         b = self.list.verticalScrollBar(); at = b.value()
-        self.list.setHtml(part("行き先のない私訳", [f"<tr><td>{esc(m['ja'])}<br>{esc(m['source'])}</td></tr>" for m in lost]) * bool(lost) + part("自信のない文", [row(s["id"], P.labels(s), s["text"][:160], "／".join(s["doubt"])) for s in doubt]) + part("外した行", [row(f"p{e['page']}", P.label(e["page"]), e["text"], e["why"]) for e in sorted(out, key=lambda e: (e["page"], e["y"]))])); b.setValue(at)
+        self.list.setHtml(part("行き先のない私訳", [f"<tr><td>{esc(m['ja'])}<br>{esc(m['source'])}</td></tr>" for m in lost]) * bool(lost) + part("自信のない文", [row(s["id"], P.labels(s), s["text"][:160], "／".join(P.doubts(s))) for s in doubt]) + part("除外した行", [row(f"p{e['page']}", P.label(e["page"]), e["text"], e["why"]) for e in sorted(out, key=lambda e: (e["page"], e["y"]))])); b.setValue(at)
     def buttons(self):
         L = self.w.letters; n = L.left(); w = sum(x["state"] == "open" for x in self.w.paper.doc.get("words", [])); self.choose.setText("綴りを選ぶ（残り{n}）".format(n=w)); self.choose.setVisible(bool(w))
         self.again.setVisible(L.running or n > 0); self.again.setEnabled(not L.stopping or not L.running); self.again.setText((L.text() if L.stopping else "文字認識を停止する") if L.running else "文字認識をやり直す（{n}ページ、約{m}分）".format(n=n, m=-(-n * 40 // 60)))

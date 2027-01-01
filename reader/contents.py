@@ -9,9 +9,11 @@ import disk
 
 HEAD = re.compile(r"\W*(?:[\divxlc]+\s+)?(?:(?:table of |detailed |analytical )?contents|inhalt|inhaltsverzeichnis|inhaltsübersicht|table des matières|sommaire)(?:\s+[\divxlc]+)?\W*", re.I)
 COVER = re.compile(r"\W*(front |back )?(cover|title|half.?title|series|copyright|imprint|dedication|frontispiece|titel|titelseite|umschlag|impressum|widmung)( page| ?seite)?s?\W*", re.I)
+BOOKS = (r"literatur(?:verzeichnis|angaben|hinweise|liste|nachweise?|auswahl|empfehlungen)?|(?:quellen|literatur|abkürzungs|siglen)-? und (?:literatur|quellen)\w*|(?:quellen|schriften)verzeichnis|schrifttum(?:sverzeichnis)?|verzeichnis der (?:\w+ )?(?:literatur|schriften|quellen)|(?:primär|sekundär|auswahl)literatur"
+    r"|(?:zitierte|verwendete|benutzte|benützte|angeführte|ausgewählte|weiterführende|weitere) literatur|(?:auswahl|kurz)?bibliogra(?:ph|f)ie|literature cited|(?:list of |selected |select )?(?:references|bibliography)|reference list|works consulted|(?:suggest\w+ (?:for )?|recommended )?(?:further )?readings?(?: list)?(?=\W*$)|(?:(?:primary|secondary) )?sources(?=\W*$)|quellen(?=\W*$)")
 FRONT = re.compile(r"\W*(list of |select(ed)? )?(preface|foreword|acknowledge?ments?|abbreviations|introduction|conclusion|epilogue|afterword|postscript|appendix|notes?|endnotes|bibliography|references|works cited|index|contributors|glossary|"
-    r"vorwort|vorbemerkung|geleitwort|einleitung|einführung|schluss|schluß|nachwort|anhang|anmerkungen|literatur|literaturverzeichnis|bibliographie|abkürzungen|abkürzungsverzeichnis|siglen|drucknachweise|nachweise|register|(personen|namen|sach)-?(und sach)?register|autorenverzeichnis|zu den autoren)\b", re.I)
-BACK = re.compile(r"\W*(notes|endnotes|bibliography|references|works cited|(name |subject )?index|anmerkungen|literatur(verzeichnis)?|bibliographie|(personen|namen|sach)-?(und sach)?register|register)\b", re.I)
+    r"vorwort|vorbemerkung|geleitwort|einleitung|einführung|schluss|schluß|nachwort|anhang|anmerkungen|" + BOOKS + r"|abkürzungen|abkürzungsverzeichnis|siglen|drucknachweise|nachweise|register|(personen|namen|sach)-?(und sach)?register|autorenverzeichnis|zu den autoren)\b", re.I)
+BACK = re.compile(r"\W*(notes|endnotes|bibliography|references|works cited|(name |subject )?index|anmerkungen|" + BOOKS + r"|(personen|namen|sach)-?(und sach)?register|register)\b", re.I)
 NTH = "erste[rs]?|zweite[rs]?|dritte[rs]?|vierte[rs]?|fünfte[rs]?|sechste[rs]?|siebte[rs]?|achte[rs]?|neunte[rs]?|zehnte[rs]?"; COUNT = "one|two|three|four|five|six|seven|eight|nine|ten"
 KINDS = [(k, re.compile(p)) for k, p in (  # how a title is numbered
     ("part", rf"(?i:(?:part|teil|book|buch|abteilung)\s+(?:[ivx]+|\d+|{COUNT})\b|(?:{NTH})\s+(?:teil|buch|abteilung|abschnitt)\b)[.:]?"),

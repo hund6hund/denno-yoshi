@@ -35,7 +35,7 @@ def sentences(content):
 
 def chosen(v, texts):
     """[(sentence, the part of its text that is chosen)] in the order of texts, {sentence: text}"""
-    a, b = v.range; mine = owned(v, texts); out = []
+    K = set(v.taken()); mine = owned(v, texts); out = []
     for i, text in texts.items():
-        if any(a <= x[0] <= b for x in mine.get(i, [])) and (hit := [t for t, x in aligned(mine[i], text).items() if a <= x[0] <= b]): out.append((i, text[min(hit):max(hit) + 1]))
+        if any(x[0] in K for x in mine.get(i, [])) and (hit := [t for t, x in aligned(mine[i], text).items() if x[0] in K]): out.append((i, text[min(hit):max(hit) + 1]))
     return out

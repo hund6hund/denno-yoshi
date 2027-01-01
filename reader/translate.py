@@ -1,9 +1,10 @@
 """Draft translations by the local PLaMo model and the reader's own versions, kept next to doc.json.
 Both hang on sentence ids; the reader's version is never overwritten by a new draft."""
-import collections, contextlib, errno, functools, http.client, json, msvcrt, os, re, sys, threading, time
+import collections, contextlib, errno, functools, http.client, json, os, re, sys, threading, time
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))
-import cite, disk, emphasis, keep, names, negation, plamo_server, slips
+import cite, clauses, disk, emphasis, keep, names, negation, participle, plamo_server, slips
+from disk import alone
 
 TURN = threading.Lock()  # PLaMo and the second reader (reread.py) do not fit into the memory together
 FULL, LIGHT = "plamo-8b", "plamo-2b"; ENGINE, PORT = FULL, plamo_server.LLAMA_PORT  # past the proxy: its glossary is chosen per paper here, not guessed per request
@@ -57,6 +58,12 @@ def ask(text, context, terms, to="ja"):
     if not ja: raise RuntimeError("訳が空で返った")
     if c.get("finish_reason") == "length": raise RuntimeError("訳が途中で切れた")
     return ja
+
+FULL_UP = re.compile(r"OutOf(?:Device|Host)Memory|out of memory|failed to allocate", re.I)
+def why(e, engine):
+    """What the reader is told: PLaMo's own words, but where the memory ran out what can be done about it"""
+    if not FULL_UP.search(str(e)): return f"訳せなかった文があります：{e}"
+    return "メモリが足りません。ほかのアプリを閉じ" + ("るか、高速（2B）にし" if engine == FULL else "") + "てください。"
 
 def listen(text, context, terms):
     """The answer as it grows. Whoever stops listening closes the connection, and the model stops too."""
@@ -115,19 +122,6 @@ def forerunners(S):
         k = (s.get("note"), s.get("part")) if s["kind"] == "note" else None; L = last.get(k, []); out.append(L)
         if s["kind"] != "heading": last[k] = [*L[-1:], s]
     return out
-
-@contextlib.contextmanager
-def alone(path):
-    """Only one program at a time changes this file: the window and the correction (fix.py) keep the same translations."""
-    with open(path + ".lock", "a+b") as f:
-        f.seek(0)
-        for k in range(200):
-            try: msvcrt.locking(f.fileno(), msvcrt.LK_NBLCK, 1); break
-            except OSError:
-                if k == 199: raise
-                time.sleep(.05)
-        try: yield
-        finally: f.seek(0); msvcrt.locking(f.fileno(), msvcrt.LK_UNLCK, 1)
 
 class Store:
     """One paper's translations. `log` lists the ids that changed, so that the page asks only for news."""
@@ -343,7 +337,7 @@ class Store:
             for r in refs: ja = ja.replace(r, " ", 1)
             gone = [d["slots"][n] for n in d.get("lost", []) if n in d.get("refs", [])]
             if gone: d["warn"] = d["warn"] + ["書誌が崩れた：" + "、".join(gone)]
-            d["warn"] = d["warn"] + list(negation.look(cite.remark(slips.put_right(d["source"], d.get("slips", [])), refs), ja, language(d["source"], self.lang)))  # judged when shown, so older drafts are looked at too
+            said = cite.remark(slips.put_right(d["source"], d.get("slips", [])), refs), ja, language(d["source"], self.lang); d["warn"] = d["warn"] + list(negation.look(*said) + participle.look(*said))  # judged when shown, so older drafts are looked at too
         back = self.backs.get(i)
         return dict(draft=d, mine=self.mine.get(i), back=back if back and back["of"] == self.current(i) else None)
     def missing(self, i, pat):
@@ -445,6 +439,7 @@ class Worker(threading.Thread):
         self.listen, self.cut = listen or (globals()["listen"] if ask is globals()["ask"] else None), False  # cut: the reader pressed stop
         self.engine, self.engines = FULL, {}  # the model for what is asked without naming one; (store, sentence) -> the model asked for
         self.alone = set()  # (store, sentence): to be translated by itself
+        self.whole = set()  # (store, sentence): asked for again after its dass-clause was put last: now in one piece
         self.down, self.auto, self.failed, self.hold = False, set(), set(), lambda: False  # PLaMo not reached; waiting only because the page was scrolled there; not tried again by scrolling; hold: true while the memory belongs to something else
 
     def add(self, store, doc, ids, force=False, auto=False, engine=None, anew=False):
@@ -456,11 +451,13 @@ class Worker(threading.Thread):
         with self.wake:
             if force: self.alone -= {(id(store), i) for i in ids}  # asked for again: the paragraph gets another try
             self.alone |= single
+            if force:
+                again = {(id(store), i) for i in ids}; self.whole = self.whole - again | {k for k in again if not anew and (store.drafts.get(k[1]) or {}).get("ahead")}
             key = lambda j: (id(j[0]), j[1]); wait = {key(j) for j in self.todo} - self.auto  # asked for by hand
             self.engines.update({k: m for k, m in by.items() if not (auto and k in wait)})
             if auto:
-                jobs = [j for j in jobs if not (self.now and self.now[5] is not None and key(self.now) == key(j))]; new = {key(j) for j in jobs}
-                self.todo = [j for j in self.todo if j[5] is None] + jobs + [j for j in self.todo if j[5] is not None and key(j) not in new | self.auto]; self.auto = new - wait
+                jobs = [j for j in jobs if not (self.now and not self.now[5] and key(self.now) == key(j))]; new = {key(j) for j in jobs}
+                self.todo = [j for j in self.todo if j[5]] + jobs + [j for j in self.todo if not j[5] and key(j) not in new | self.auto]; self.auto = new - wait
             else: new = {key(j) for j in jobs}; self.todo = jobs + [j for j in self.todo if key(j) not in new]; self.auto -= new
             if jobs or not auto: self.settle()
             self.wake.notify()
@@ -476,8 +473,7 @@ class Worker(threading.Thread):
             if auto and (s["kind"] in ("literature", "figure") or (id(store), i, s["text"]) in self.failed): continue
             par = pars.get((s.get("par"), s["kind"]), []) if s.get("par") is not None else []
             if force and not anew and old and old.get("engine", FULL) == model and old.get("unit") and old["source"] == s["text"] and not store.missing(i, pat): single.add((id(store), i))  # the same again would come out the same
-            authors = doc["authors"] if doc["authors"] is not None else []
-            by[id(store), i] = model; jobs.append((store, i, s["text"], " ".join(store.fair(t["id"], t["text"])[0] for t in fore[at[i]]), doc["language"], authors, s["kind"] == "note", par, before_of(S, at, par, store.fair)))
+            by[id(store), i] = model; jobs.append((store, i, s["text"], " ".join(store.fair(t["id"], t["text"])[0] for t in fore[at[i]]), doc["language"], False, s["kind"] == "note", par, before_of(S, at, par, store.fair)))
         return jobs, by, single
 
     def back(self, store, i, source):
@@ -485,12 +481,12 @@ class Worker(threading.Thread):
         ja = store.current(i)
         if not ja: raise ValueError("nothing to put back")
         with self.wake:
-            self.todo = [(store, i, source, ja, language(source, store.lang), None, False, [], "")] + [j for j in self.todo if not (j[0] is store and j[1] == i and j[5] is None)]
+            self.todo = [(store, i, source, ja, language(source, store.lang), True, False, [], "")] + [j for j in self.todo if not (j[0] is store and j[1] == i and j[5])]
             self.error = ""; self.wake.notify()
 
     def settle(self):
         """PLaMo gets another try, and what is owed waits behind what is asked now"""
-        key = lambda j: (id(j[0]), j[1], j[5] is None); new = {key(j) for j in self.todo}; self.todo += [j for j in self.owed if key(j) not in new]; self.owed = []; self.error, self.down = "", False
+        key = lambda j: (id(j[0]), j[1], j[5]); new = {key(j) for j in self.todo}; self.todo += [j for j in self.owed if key(j) not in new]; self.owed = []; self.error, self.down = "", False
     def again(self):
         with self.wake: self.settle(); self.wake.notify()
     def stop(self):
@@ -499,17 +495,17 @@ class Worker(threading.Thread):
         """The reader has chosen the other model: what waits by itself is dropped, and it gets its own try at every paragraph"""
         if engine == self.engine: return
         with self.wake:
-            self.engine = engine; self.todo = [j for j in self.todo if j[5] is None or (id(j[0]), j[1]) not in self.auto]; self.auto, self.alone, self.failed = set(), set(), set()
-            if self.now and self.now[5] is not None and self.by(self.now) != engine: self.cut = True
-    def by(self, j): return self.engines.get((id(j[0]), j[1]), self.engine) if j[5] is not None else self.engine
+            self.engine = engine; self.todo = [j for j in self.todo if j[5] or (id(j[0]), j[1]) not in self.auto]; self.auto, self.alone, self.failed = set(), set(), set()
+            if self.now and not self.now[5] and self.by(self.now) != engine: self.cut = True
+    def by(self, j): return self.engines.get((id(j[0]), j[1]), self.engine) if not j[5] else self.engine
 
     def wanted(self, store, par):
         """Which sentences of this paragraph are waiting"""
-        ids = {s["id"] for s in par}; return {j[1] for j in self.todo if j[0] is store and j[5] is not None and j[1] in ids and self.by(j) == ENGINE and (id(store), j[1]) not in self.alone}
+        ids = {s["id"] for s in par}; return {j[1] for j in self.todo if j[0] is store and not j[5] and j[1] in ids and self.by(j) == ENGINE and (id(store), j[1]) not in self.alone}
 
     def paragraph(self, job):
         """Translate the waiting sentences of the paragraph of this job together; each one is kept as soon as it has come. -> False if they have to be translated one by one"""
-        store, i, _, _, lang, authors, _, par, context = job; ids = [s["id"] for s in par]; k = ids.index(i); need = self.wanted(store, par) | {i}; last, size = k, 0
+        store, i, _, _, lang, _, _, par, context = job; ids = [s["id"] for s in par]; k = ids.index(i); need = self.wanted(store, par) | {i}; last, size = k, 0
         for x in range(k, len(par)):
             size += len(par[x]["text"])
             if size > UNIT and x > k: break
@@ -517,14 +513,14 @@ class Worker(threading.Thread):
         first = max(0, k - LEAD); some = par[first:last + 1]
         if len(some) < 2: return False
         if first: context = " ".join(store.fair(s["id"], s["text"])[0] for s in par[max(0, first - 2):first])
-        right = [store.fair(s["id"], s["text"]) for s in some]; texts = [t for t, _ in right]; whole = " ".join(texts); terms = plamo_server.select(whole, lang=language(whole, lang), authors=authors); pat = store.pattern(); called = store.names_in(whole, terms, pat)
-        sent, slots, n, stress, ne = [], [], 0, [], 0
+        right = [store.fair(s["id"], s["text"]) for s in some]; texts = [t for t, _ in right]; whole = " ".join(texts); terms = plamo_server.select(whole, lang=language(whole, lang), authors=[]); pat = store.pattern(); called = store.names_in(whole, terms, pat)
+        sent, slots, n, stress, ne, sizes = [], [], 0, [], 0, []
         for a, t in enumerate(texts, 1):
-            m, sl = keep.mark(t, pat); m, wove = woven(store, some[a - 1]["id"], some[a - 1]["text"], right[a - 1][1], m, ne); stress.append(wove); ne += len(wove[3]); sent.append(f"<s{a}>" + re.sub(r"<(/?)x(\d+)>", lambda q: f"<{q[1]}x{int(q[2]) + n}>", m) + f"</s{a}>"); slots.append((n, sl)); n += len(sl)
+            m, sl = keep.mark(t, pat); m, wove = woven(store, some[a - 1]["id"], some[a - 1]["text"], right[a - 1][1], m, ne); stress.append(wove); ne += len(wove[3]); m = re.sub(r"<(/?)x(\d+)>", lambda q: f"<{q[1]}x{int(q[2]) + n}>", m); k0 = sum(sizes) + 1; at = self.ahead(store, some[a - 1]["id"], m, lang); sizes.append(2 if at else 1); sent.append(clauses.pair(m, at, k0) if at else f"<s{k0}>{m}</s{k0}>"); slots.append((n, sl)); n += len(sl)
         done, ja, stamp = [], [], time.strftime("%Y-%m-%d %H:%M"); old = {}
         try:
             with TURN, contextlib.closing(self.listen(" ".join(sent), context, {**{a: b for a, b in terms.items()}, **called})) as grown:
-                for a, piece in pieces(grown, len(some)):
+                for a, piece in clauses.together(pieces(grown, sum(sizes)), sizes):
                     s = some[a]; n, sl = slots[a]; piece, places = heard(piece, stress[a]); ja.append(piece); piece = re.sub(r"<(/?)x(\d+)>", lambda q: f"<{q[1]}x{int(q[2]) - n}>", piece); plain, shown, lost = keep.read(piece, sl)
                     own = among(terms, texts[a]); warn = warnings(texts[a], plain, owed(own, pat))
                     if strayed(a, texts, ja, warn): raise Broken
@@ -533,24 +529,27 @@ class Worker(threading.Thread):
                         here = store.drafts.get(s["id"]); fresh = store.lacks(s["id"], s["text"], ENGINE)
                     if mine and lost: self.alone.add((id(store), s["id"])); done.append(s["id"]); self.later(job, s); continue  # a kept word was lost here: this one by itself
                     if mine or fresh and a + first >= k and not self.cut:
-                        old.setdefault(s["id"], here); store.put(s["id"], draft(s["text"], plain, stress[a], places, own, warn, among(called, texts[a]), right[a][1], (shown, sl, lost, []), stamp, unit=True), ENGINE); done.append(s["id"])
-                        with self.wake: self.todo = [j for j in self.todo if not (j[0] is store and j[1] == s["id"] and j[5] is not None)]
+                        old.setdefault(s["id"], here); store.put(s["id"], draft(s["text"], plain, stress[a], places, own, warn, among(called, texts[a]), right[a][1], (shown, sl, lost, []), stamp, unit=True, **(dict(ahead=True) if sizes[a] == 2 else {})), ENGINE); done.append(s["id"])
+                        with self.wake: self.todo = [j for j in self.todo if not (j[0] is store and j[1] == s["id"] and not j[5])]
                     with self.wake:
                         other = self.todo[0] if self.todo else None  # the reader asked for something else meanwhile: that goes first
                         if self.cut or i in done and other and other[1] not in ids and (id(other[0]), other[1]) not in self.auto or a + 1 < len(some) and i in done and not self.wanted(store, par) & {x["id"] for x in some[a + 1:]}: break
         except (Broken, RuntimeError, ValueError, KeyError, http.client.HTTPException):  # nothing of it is trusted
             again = [x for x in ids if x in old or x in need and x not in done and x in [s["id"] for s in some]]; self.alone |= {(id(store), x) for x in ids}
             with self.wake:
-                self.engines.update({(id(store), x): ENGINE for x in again}); here = {j[1] for j in self.todo if j[0] is store and j[5] is not None}
+                self.engines.update({(id(store), x): ENGINE for x in again}); here = {j[1] for j in self.todo if j[0] is store and not j[5]}
                 if (id(store), i) in self.auto: self.auto |= {(id(store), x) for x in again}
                 if not self.cut: self.todo = [self.single(job, x) for x in again if x not in here] + self.todo
             return True
         return True
+    def ahead(self, store, i, text, lang):
+        """Where the long dass-clause of this sentence is parted from the rest, or None"""
+        return clauses.cut(text, language(text, lang)) if (id(store), i) not in self.whole else None
     def single(self, job, x):
         par = job[7]; k = next(k for k, s in enumerate(par) if s["id"] == x); before = " ".join(job[0].fair(s["id"], s["text"])[0] for s in par[max(0, k - 2):k]) or job[8]
         return (job[0], x, par[k]["text"], before, job[4], job[5], False, par, job[8])
     def later(self, job, s):
-        with self.wake: self.todo = [self.single(job, s["id"])] + [j for j in self.todo if not (j[0] is job[0] and j[1] == s["id"] and j[5] is not None)]
+        with self.wake: self.todo = [self.single(job, s["id"])] + [j for j in self.todo if not (j[0] is job[0] and j[1] == s["id"] and not j[5])]
 
     def run(self):
         while True:
@@ -558,22 +557,28 @@ class Worker(threading.Thread):
                 while not self.todo: self.wake.wait()
                 job = self.todo.pop(0); self.now = job; self.cut = False
             globals()["ENGINE"] = self.by(job)  # there is one worker, and it asks for one thing at a time
-            store, i, text, before, lang, authors, note, par, _ = job  # authors None: from back()
+            store, i, text, before, lang, back, note, par, _ = job  # back: asked for by back()
             try:
                 while self.hold(): time.sleep(1)
-                if authors is not None and (id(store), i) in self.auto:  # translated in the other window meanwhile
+                if not back and (id(store), i) in self.auto:  # translated in the other window meanwhile
                     store.sync()
                     if not store.lacks(i, text, ENGINE): continue
-                if authors is None:  # back(): `before` is the translation
+                if back:  # `before` is the translation
                     with TURN: again = self.ask(before, "", {}, lang)
                     store.put_back(i, dict(of=before, text=negation.split(again, lang), source=negation.split(text, lang))); continue
                 if self.listen and len(par) > 1 and (id(store), i) not in self.alone and self.paragraph(job): continue
                 source = text; text, right = store.fair(i, source); spans = cite.find(text) if note else []; books = [text[a:b] for a, b in spans]; said = cite.remark(text, books)
-                terms = plamo_server.select(said, lang=language(said, lang), authors=authors)
+                terms = plamo_server.select(said, lang=language(said, lang), authors=[])
                 pat = store.pattern(); called = store.names_in(said, terms, pat)
                 given = {**terms, **called}; marked, slots = keep.mark(text, pat, spans)
                 marked, wove = (marked, (0, [], [], [])) if spans else woven(store, i, source, right, marked); places = []
-                def hear(t, g): a, p = heard(self.ask(t, before, g), wove); return (*keep.read(a, slots), p)
+                at = self.ahead(store, i, marked, lang) if not spans else None; parted = []
+                def answer(t, g):
+                    if at:
+                        try: out = "".join(p for _, p in pieces([self.ask(clauses.pair(t, at), before, g)], 2)); parted[:] = [True]; return out
+                        except Broken: parted.clear()
+                    return self.ask(t, before, g)
+                def hear(t, g): a, p = heard(answer(t, g), wove); return (*keep.read(a, slots), p)
                 refs = [str(k) for k, p in enumerate(keep.places(text, pat, spans), 1) if p in spans]
                 with TURN:
                     ja, shown, lost, places = hear(marked, given)
@@ -586,10 +591,10 @@ class Worker(threading.Thread):
                         if len(again[2]) < len(lost): ja, shown, lost, places = again
                 if refs:
                     shown = keep.MARK.sub(lambda m: f"<x{m[1]}>{slots[m[1]]}</x{m[1]}>" if m[1] in refs else m[0], shown); ja = keep.MARK.sub(r"\2", shown)
-                store.put(i, draft(source, ja, wove, places, terms, warnings(text, ja, owed(terms, pat), books), called, right, (shown, slots, lost, refs), time.strftime("%Y-%m-%d %H:%M")), ENGINE)
+                store.put(i, draft(source, ja, wove, places, terms, warnings(text, ja, owed(terms, pat), books), called, right, (shown, slots, lost, refs), time.strftime("%Y-%m-%d %H:%M"), **(dict(ahead=True) if parted else {})), ENGINE)
             except OSError as e:
                 if isinstance(e, (PermissionError, FileNotFoundError, TimeoutError)) or e.errno == errno.ENOSPC: self.failed.add((id(store), i, job[2])); self.error = f"訳せなかった文があります：{e}"; continue  # a file, or this one sentence, not PLaMo
-                with self.wake: self.owed = [j for j in [job] * (not self.cut) + self.todo if j[5] is None or (id(j[0]), j[1]) not in self.auto]; self.todo = []; self.down = True; self.error = "PLaMoにつながりません。start-plamo.cmd を開いてください。"
+                with self.wake: self.owed = [j for j in [job] * (not self.cut) + self.todo if j[5] or (id(j[0]), j[1]) not in self.auto]; self.todo = []; self.down = True; self.error = "PLaMoにつながりません。start-plamo.cmd を開いてください。"
             except Exception as e:  # this sentence keeps its original text; the others go on
-                self.failed.add((id(store), i, job[2])); self.error = f"訳せなかった文があります：{e}"
+                self.failed.add((id(store), i, job[2])); self.error = why(e, ENGINE)
             finally: self.now = None

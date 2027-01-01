@@ -62,7 +62,19 @@ class Zotero:
         a = self.write("users/0/items", [data], "POST")
         if a.get("failed"): raise No("Zoteroに書き込めませんでした（{why}）".format(why=next(iter(a["failed"].values())).get("message", "")))
         return a["successful"]["0"]["key"]
+    def undraw(self, key, step):
+        """Into the bin of Zotero with what was drawn in one go, unless it was changed since"""
+        if not step["made"]: return
+        there = {d["key"]: d for d in self.lines(key, 0)[0]}; other = 0
+        while step["made"]:
+            k, was = step["made"][-1]; d = there.get(k)
+            if d and any((d.get(x) or "") != (was.get(x) or "") for x in ("annotationComment", "annotationColor", "annotationPosition")): other += 1
+            elif d: self.change(d, deleted=True)
+            step["made"].pop()
+        if other: raise Changed("あとで変えた線なので、消しませんでした")
     def change(self, line, **fields): self.write(f"users/0/items/{line['key']}", {"version": line["version"], **fields}, "PATCH")
+
+class Changed(No): """It stays as it is, and is not tried again"""
 
 class Shelf(QObject):
     """What stands in Zotero, only read: to find the book a reference means. Asked when a paper is opened and when the window comes to the front."""
@@ -102,14 +114,14 @@ class Shelf(QObject):
 
 class Lines(QObject):
     """The lines of the open paper. Zotero is asked every few seconds, so what is changed there appears here."""
-    changed, said, _came, _done = Signal(), Signal(str), Signal(object, object, int), Signal(object, str)
+    changed, said, _came, _done = Signal(), Signal(str), Signal(object, object, int), Signal(object, str, object)
     def __init__(self, parent=None, zotero=None):
-        super().__init__(parent); self.z, self.jobs, self.on, self.at, self.raw, self.version, self.key = zotero or Zotero(), queue.Queue(), {}, {}, None, 0, None; self.open_, self.waiting, self.busy, self.told = 0, False, 0, ""
+        super().__init__(parent); self.z, self.jobs, self.on, self.at, self.raw, self.version, self.key = zotero or Zotero(), queue.Queue(), {}, {}, None, 0, None; self.open_, self.waiting, self.busy, self.told = 0, False, 0, ""; self.fresh, self.sent, self.steps = [], set(), {}  # sent: where lines were just asked for, the same place is not marked twice; fresh: [(page, places, colour, step)] just drawn, until Zotero shows them; steps: {paper in Zotero: what was drawn here, in order}
         self.printed = lambda n: None  # page -> ink.Fit: where the lines of a scan are really printed
         self._came.connect(self.came); self._done.connect(self.done); self.timer = QTimer(self, interval=4000, timeout=self.look); threading.Thread(target=self.run, daemon=True).start()
     def open(self, paper, pdf):
         """pdf: the open file; for a part of a book its pages are counted from the first one taken"""
-        z = paper.zotero; self.open_ += 1; self.paper, self.pdf, self.on, self.at, self.raw, self.version, self.waiting = paper, pdf, {}, {}, None, 0, False
+        z = paper.zotero; self.open_ += 1; self.fresh, self.sent = [], set(); self.paper, self.pdf, self.on, self.at, self.raw, self.version, self.waiting = paper, pdf, {}, {}, None, 0, False
         path = paper.pdf.replace("\\", "/").split("/"); own = path[path.index("storage") + 1] if "storage" in path[:-1] else None
         self.key = (z.get("key") if z.get("library", 1) == 1 else None) or (own if not z else None); self.shift = (z.get("first") or 1) - 1
         try: self.spots = spots.InText(paper, pdf) if paper.epub else spots.OnPage(paper, pdf, self.shift, lambda n: self.printed(n))
@@ -132,21 +144,43 @@ class Lines(QObject):
                 except Exception: raw, v = None, -1  # Zotero is closed: nothing is shown, nothing is said
                 self._came.emit(n, raw, v)
             else:
-                try: getattr(self.z, what)(*a[0], **a[1]); why = ""
+                step, again = a[2], what == "undraw"; why = ""
+                try:
+                    if again: self.z.undraw(*a[0], step)
+                    else:
+                        got = getattr(self.z, what)(*a[0], **a[1])
+                        if step: step["made"].append((got, a[0][0]))
+                except Changed as e: why, again = str(e), False
                 except Off: why = "Zoteroを開いてください"
                 except No as e: why = str(e)
                 except urllib.error.HTTPError as e: why = "Zoteroに書き込めませんでした（{why}）".format(why=e.code)
                 except Exception as e: why = "Zoteroに書き込めませんでした（{why}）".format(why=type(e).__name__)
-                self._done.emit(n, why)
+                self._done.emit(n, why, (what, step, again))
     # the window's side
     def came(self, n, raw, v):
         if n != self.open_: return
         self.waiting = False
         if v >= 0: self.told = ""
         elif raw and raw != self.told: self.told = raw; self.said.emit(raw)  # once, not every few seconds
-        if v >= 0 and raw is not None: self.version = v; same = raw == self.raw; self.raw = raw; same or self.place()
-    def done(self, n, why): self.busy -= 1; self.said.emit(why or "Zoteroに保存しました"); self.version = 0; self.waiting = False; self.look()
-    def send(self, what, *a, **k): self.busy += 1; self.said.emit("Zoteroに書いています…"); self.jobs.put((what, self.open_, a, k))
+        if v >= 0 and raw is not None: self.version = v; same = raw == self.raw and not self.fresh; self.raw = raw; self.fresh, self.sent = (self.fresh, self.sent) if self.busy else ([], set()); same or self.place()
+    def done(self, n, why, job):
+        self.busy -= 1; what, step, again = job
+        if why: self.sent = set()
+        if why and self.fresh: self.fresh = []; self.changed.emit()
+        if why and what == "undraw" and again: self.steps.setdefault(step["paper"], []).append(step)  # Zotero is closed: it can be tried again
+        if why and what == "draw" and step: step["asked"] -= 1
+        self.said.emit(why or ("取り消しました" if what == "undraw" else "Zoteroに保存しました")); self.version = 0; self.waiting = False; self.look()
+    def send(self, what, *a, step=None, **k): self.busy += 1; self.said.emit("Zoteroに書いています…"); self.jobs.put((what, self.open_, a, k, step))
+    def step(self, after):
+        """What is drawn in one go is taken back in one go. after: how many corrections of the paper came before it"""
+        step = dict(paper=self.key, after=after, asked=0, made=[]); self.steps.setdefault(self.key, []).append(step); return step
+    def last(self, after):
+        """What was drawn last, if no correction came after it"""
+        L = self.steps.get(self.key, []) if self.key else []
+        while L and not L[-1]["asked"]: L.pop()  # nothing came of it
+        return L[-1] if L and L[-1]["after"] >= after else None
+    def undo(self, step):
+        self.steps[step["paper"]].remove(step); self.fresh = [f for f in self.fresh if f[3] is not step]; self.sent = set(); self.changed.emit(); self.send("undraw", step["paper"], step=step)
     def place(self):
         """Where the lines stand, and which sentences they mark: {id: [line, …]}, the one that covers most first"""
         self.on, self.at = {}, {}
@@ -161,9 +195,19 @@ class Lines(QObject):
     def data(self, s, colour, memo=""):
         """An annotation on the whole sentence"""
         return dict(itemType="annotation", parentItem=self.key, annotationType="highlight", annotationComment=memo, annotationColor=colour, annotationPageLabel=s["labels"][0] or "", **self.spots.write(s))
-    def draw(self, s, colour, memo=""):
-        try: self.send("draw", self.data(s, colour, memo))
-        except No as e: self.said.emit(str(e))
+    def draw(self, s, colour, memo="", step=None):
+        try: d = self.data(s, colour, memo)
+        except No as e: return self.said.emit(str(e))
+        if d["annotationPosition"] in self.sent: return
+        if step: step["asked"] += 1
+        self.sent.add(d["annotationPosition"]); self.send("draw", d, step=step)
+    def part(self, n, R, words, colour, step):
+        """An annotation on exactly these words of page n of the original. It is seen at once, before Zotero has answered"""
+        try: place = self.spots.part(n, R, words)
+        except No as e: return self.said.emit(str(e))
+        if (at := place["annotationPosition"]) in self.sent or any(d.get("annotationPosition") == at for d in self.raw or []): return
+        self.sent.add(at); step["asked"] += 1; self.fresh.append((n, R, colour, step)); self.changed.emit()
+        self.send("draw", step=step, *[dict(itemType="annotation", parentItem=self.key, annotationType="highlight", annotationComment="", annotationColor=colour, annotationPageLabel=self.paper.doc["pages"][n - 1]["label"] or "", **place)])
     def colour(self, line, c): self.send("change", line, annotationColor=c)
     def memo(self, line, t): self.send("change", line, annotationComment=t)
     def erase(self, line): self.send("change", line, deleted=True)

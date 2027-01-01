@@ -15,10 +15,10 @@ class Line(QPlainTextEdit):
 class Below(QWidget):
     """Under the pages: what they cannot show of the marked sentence, and the place to write one's own translation and to put the letters of the original right"""
     def __init__(self, window):
-        super().__init__(); self.w, self.editing, self.id, self.wants = window, False, None, None; box = QVBoxLayout(self); box.setContentsMargins(menus.EDGE, 0, menus.EDGE, 0); box.setSpacing(4); self.text, self.source, self.area, self.raw, self.texts = pencil.Text(window), Line(), Line(), {(n, i): t for n, L in window.places.get("typed_source", {}).items() for i, t in L.items()}, {}; [x.done.connect(self.save) for x in (self.source, self.area)]; self.text.setOpenLinks(False); self.text.anchorClicked.connect(lambda u: self.report(int(u.fragment()))); self.given = None; self.text.setContextMenuPolicy(Qt.CustomContextMenu); self.text.customContextMenuRequested.connect(self.show_menu)
+        super().__init__(); self.w, self.editing, self.id, self.wants = window, False, None, None; box = QVBoxLayout(self); box.setContentsMargins(menus.EDGE, 0, menus.EDGE, 0); box.setSpacing(4); self.text, self.source, self.area, self.raw, self.texts = pencil.Text(window), Line(), Line(), {(n, i): t for n, L in window.places.get("typed_source", {}).items() for i, t in L.items()}, {}; [x.done.connect(self.save) for x in (self.source, self.area)]; self.text.setOpenLinks(False); self.text.setAccessibleName("選んだ文"); self.text.anchorClicked.connect(lambda u: self.report(int(u.fragment()))); self.given = None; self.text.setContextMenuPolicy(Qt.CustomContextMenu); self.text.customContextMenuRequested.connect(self.show_menu)
         for x in (self.text, self.source, self.area): f = x.font(); f.setFamilies(["Palatino Linotype", "Noto Serif JP", "Yu Mincho"]); f.setPointSize(12); x.setFont(f); x.document().setDocumentMargin(10); box.addWidget(x)
         self.source.setContextMenuPolicy(Qt.CustomContextMenu); self.source.customContextMenuRequested.connect(lambda p: self.show_menu(p, self.source)); self.source.setAccessibleName("原文"); self.source.setPlaceholderText("原文"); self.area.setPlaceholderText("訳"); self.source.textChanged.connect(self.typed_source); [x.setTabChangesFocus(True) for x in (self.source, self.area)]
-        self.area.setAccessibleName("訳"); self.area.textChanged.connect(self.typed); self.tools = QWidget(); h = work.row(*(b := [work.button("保存", self.save), work.button("", self.other), work.button("再翻訳", lambda: window.work.ask([self.id], True)), work.button("逆翻訳", lambda: self.back(self.id)), work.button("キャンセル", self.drop), work.button("用語集に追加", lambda: window.add_term(window.paper.by[self.id], self.chosen(), ja=self.area.textCursor().selectedText().strip()))])); h.setContentsMargins(0, 0, 0, 6); self.tools.setLayout(h); box.addWidget(self.tools); self.keepb, self.otherb = b[0], b[1]; self.compare = b[3]
+        self.area.setAccessibleName("訳"); self.area.textChanged.connect(self.typed); self.tools = QWidget(); h = work.row(*(b := [work.button("保存", self.save), work.button("", self.other), work.button("再翻訳", lambda: window.work.again([self.id])), work.button("逆翻訳", lambda: self.back(self.id)), work.button("キャンセル", self.drop), work.button("用語集に追加", lambda: window.add_term(window.paper.by[self.id], self.chosen(), ja=self.area.textCursor().selectedText().strip()))])); h.setContentsMargins(0, 0, 0, 6); self.tools.setLayout(h); box.addWidget(self.tools); self.keepb, self.otherb = b[0], b[1]; self.compare = b[3]
         a = QAction(self); a.setShortcut(QKeySequence("Ctrl+S")); a.setShortcutContext(Qt.WidgetWithChildrenShortcut); a.triggered.connect(self.save); self.addAction(a); self.keepb.setToolTip("Enter"); b[4].setToolTip("Esc")
     def chosen(self, at=None, v=None):
         """The words of the original that are chosen here, or the one under the mouse: [word] or []"""
@@ -64,6 +64,10 @@ class Below(QWidget):
         if not self.editing or self.filling: return
         P, t = self.w.paper, self.source.toPlainText(); self.raw[P.name, self.id] = t; self.w.save.start()
         if t == self.now(P.by[self.id]): del self.raw[P.name, self.id]
+    def unsaved(self, s):
+        """Something was typed for this sentence that is neither saved nor thrown away"""
+        P = self.w.paper; state, parts = P.shown(s); t = self.notes().get(s["id"]); r = self.raw.get((P.name, s["id"]))
+        return t is not None and t.strip() != ("" if state in ("raw", "ref") else pages.plain(parts).strip()) or r is not None and " ".join(r.split()) != " ".join(self.now(s).split())
     def now(self, s): return self.w.paper.coming.get(s["id"], s["text"])
     filling = False
     def edit(self, source=False): self.editing = True; self.source.setReadOnly(self.w.paper.epub); self.fill(); self.show_sentence(self.id); (self.source if source else self.area).setFocus()
@@ -89,6 +93,7 @@ class Below(QWidget):
         if not self.editing: return
         s = P.by[self.id]; new = " ".join(self.source.toPlainText().split())
         if new and new != " ".join(self.now(s).split()): return self.save_both(s, new, t)
+        if not new and (P.name, self.id) in self.raw and P.mendable: return self.w.delete(s)
         if not t: return
         P.store.own(self.id, P.by[self.id]["text"], t); self.notes().pop(self.id, None); self.w.save.start(); self.leave(); self.w.look(); self.w.status.setText("保存しました")
     def save_both(self, s, new, t):
@@ -114,15 +119,17 @@ class Below(QWidget):
             if self.editing: pass  # it stands in its own field
             elif len(s["pages"]) > 1: out.append("".join(f"<p>{t}</p>" for t in (whole, ja(s)) if t))
             elif not self.w.facing: out.append(f"<p>{whole}</p>")
+            if not self.editing and self.unsaved(s): out.append(small("未保存"))
             if self.wants == i:
                 b = o["back"]; line = lambda l: "".join(f"<u><b>{esc(x[0])}</b></u>" if isinstance(x, (list, tuple)) else esc(x) for x in l)
                 out.append(small("原文") + f"<p>{line(b['source'])}</p>" + small("逆翻訳") + f"<p>{line(b['text'])}</p>" if b else small("逆翻訳中…"))
             out += [small("線（{colour}）".format(colour=zot.COLOURS.get(l["colour"], l["colour"])) + (f"　{l['memo']}" if l["memo"] else "")) for l in self.w.lines.on.get(i, []) if l["memo"] or l["colour"] != "#ffd400"]
-            out += [small(t) for t in P.warn(s)]; out += [small("文字認識の自動修正：" + "、".join(q))] if (q := P.righted(s)) else []; out += [small("強調：" + "、".join(q))] if (q := P.unsaid(s)) else []; out += [small("書名：" + "、".join(q))] if (q := P.untitled(s)) else []; verb, told, he = P.marks(s)
+            out += [small("？：" + "、".join(q))] if (q := P.doubts(s)) else []; out += [small(t) for t in P.warn(s)]; out += [small("文字認識の自動修正：" + "、".join(q))] if (q := P.righted(s)) else []; out += [small("強調：" + "、".join(q))] if (q := P.unsaid(s)) else []; out += [small("書名：" + "、".join(q))] if (q := P.untitled(s)) else []; verb, told, he = P.marks(s)
             if verb:
-                out.append(small("接続法I式（{verb}）".format(verb=verb) + ("" if told else "：訳抜け？")))
+                out.append(small("Konj. I（{verb}）".format(verb=verb) + ("" if told else "：訳抜け？")))
                 if L := P.reports(s): out.append('<p style="font-size:10pt">' + "　".join(f'<a href="#{k}">{esc(t)}</a>' for k, (t, _) in L.items()) + "</p>")
                 for name, x in P.holders(s): q = x["text"]; at = max(0, q.find(name) - 90); out.append(small("誰の説：{name}？".format(name=name) + ("" if x is s else f"〔{P.label(x['pages'][0])}〕 " + ("…" if at else "") + q[at:at + 200] + ("…" if at + 200 < len(q) else ""))))
+            if q := P.second(s): out.append(small("Konj. II（{verb}）".format(verb="、".join(q))))
             if he: out.append(small("、".join(he[0]) + " → " + "、".join(he[1]) + "：人以外？"))
             if self.editing:
                 d = o["draft"]

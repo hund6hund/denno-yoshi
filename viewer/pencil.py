@@ -6,7 +6,7 @@ from PySide6.QtWidgets import QGraphicsPathItem, QTextBrowser
 import found, match, names, night, pages, reread, signs, translate
 
 SHOWN = [("reason", "理由", "丸"), ("contrast", "対比", "丸"), ("result", "帰結", "矢印"), ("pair", "呼応（um … zu など）", "下線"), ("list", "列挙", "山括弧"), ("verb", "分離動詞（独）", "下線"), ("name", "人名", "四角")]
-WHERE = ["本文と下の欄", "下の欄だけ", "なし"]; MADE = 1  # as in ../ner/verbs.py
+WHERE = ["本文と詳細欄", "詳細欄だけ", "なし"]; MADE = 1  # as in ../ner/verbs.py
 
 def pen(width): p = QPen(QColor(214, 209, 199, 105) if night.on else QColor(70, 70, 70, 125), width); p.setCapStyle(Qt.RoundCap); p.setJoinStyle(Qt.RoundJoin); return p
 def path(group, rows):
@@ -43,11 +43,11 @@ class Text(QTextBrowser):
 class Pencil(QObject):
     COMMAND = [found.Finder.COMMAND[0], "-X", "utf8", os.path.join(found.NER, "verbs.py")]
     def __init__(self, window):
-        super().__init__(window); self.w = window; kept = window.places.get("pencil", {}); self.off, self.where = {*kept.get("off", [])}, kept.get("where", 0); self.items, self.known, self.mine = [], {}, (None, None)  # known: {sentence: where its letters stand}, of the page on the left
+        super().__init__(window); self.w = window; kept = window.places.get("pencil", {}); self.off, self.where = {*kept.get("off", [])}, kept.get("where", 2); self.items, self.known, self.mine = [], {}, (None, None)  # known: {sentence: where its letters stand}, of the page on the left
         self.soon = QTimer(self, singleShot=True, interval=90, timeout=self.draw); self.p, self.tried = None, set(); self.later = QTimer(self, singleShot=True, interval=5000, timeout=self.begin); self.watch = QTimer(self, interval=1500, timeout=self.news)
     # the menu
     def menu(self, bar):
-        m = bar.addMenu("マーキング"); self.actions = {}
+        m = bar.addMenu("標識"); self.actions = {}
         for g, name, how in SHOWN: a = m.addAction(f"{name}\t{how}", lambda g=g: self.turn(g)); a.setCheckable(True); a.setChecked(g not in self.off); self.actions[g] = a
         m.addSeparator(); one = QActionGroup(m)
         for k, name in enumerate(WHERE): a = m.addAction(name, lambda k=k: self.put(k)); a.setCheckable(True); a.setChecked(k == self.where); one.addAction(a)

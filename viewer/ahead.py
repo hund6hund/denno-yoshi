@@ -28,6 +28,7 @@ class Ahead(QObject):
         """One small piece at a time, so that a key or the mouse never waits long"""
         w = self.w
         if not w.paper or w.isMinimized() or not w.isVisible(): return
+        if not w.facing: return  # flow.py looks after itself
         if self.todo is None:  # to set the next page takes longest, and needs hardly anything of this thread: at once. The rest when no other page has been asked for
             L = [self.pieces(n, abs(n - w.n) == 1) for n in (w.n + self.way, w.n - self.way, w.n + 2 * self.way) if 1 <= n <= w.paper.count]; self.todo = [f for a, _ in L for f in a] + [self.measured] + [f for _, b in L for f in b]
             if self.todo: self.todo.pop(0)()
@@ -45,11 +46,11 @@ class Ahead(QObject):
             if not w.setter.has(c): w.setter.ahead(c)
             return True
         def measure():
-            new = w.facing and n not in w.prints and w.now.placed.lacks(w.sheet(n), w.rects_on(n))
+            new = n not in w.prints and w.now.placed.lacks(w.sheet(n), w.rects_on(n))
             if new: self.helper.ask(w.now.placed, w.sheet(n), w.rects_on(n))
             return new
-        def fit(): new = w.facing and n not in w.prints; w.facing and w.printed(n); return new
-        def letters(): return w.facing and w.pencil.wanted() and w.letters_new(n)
+        def fit(): new = n not in w.prints; w.printed(n); return new
+        def letters(): return w.pencil.wanted() and w.letters_new(n)
         def marks(): return w.pencil.wanted() and w.pencil.prepare(n)
-        def picture(): return w.facing and w.picture_new(w.sheet(n))
+        def picture(): return w.picture_new(w.sheet(n))
         return [right] + [picture] * near + [measure], [fit, letters, marks]

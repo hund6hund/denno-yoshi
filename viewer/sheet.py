@@ -17,16 +17,20 @@ class Sheet(QGraphicsView):
     shelf = Signal(object)  # a reference was clicked whose book stands in Zotero, or may stand there
     picked, zoomed, turn, used, opened, menu = Signal(str), Signal(float), Signal(int), Signal(object), Signal(str), Signal(object, object)
     wider = Signal()  # or narrower
+    swept = Signal(object)  # words were chosen, and the mouse let go
     def resizeEvent(self, e): super().resizeEvent(e); e.size().width() != e.oldSize().width() and self.wider.emit()
     def __init__(self):
         super().__init__(); self.pictures, self.letters_of, self.drawn_as = ahead.Kept(3), read_letters, None; self.setScene(QGraphicsScene(self)); self.setRenderHints(QPainter.SmoothPixmapTransform); self.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOn)
         self.spots, self.find_spots, self.leapt = None, lambda v: [], 0; self.refs, self.find_refs, self.tell, self.leads = [], lambda v: [], lambda v, i: "", lambda r: False; self.meant, self.once = None, QTimer(self, singleShot=True, timeout=lambda: self.shelf.emit(self.meant)); self.viewport().setMouseTracking(True); self.seek = QTimer(self, singleShot=True, interval=200, timeout=lambda: self.spot(self.viewport().mapFromGlobal(self.cursor().pos()))); self.drawn = []; self.page, self.areas, self.over, self.chosen, self.chars, self.range, self.start, self.edge = None, {}, [], [], None, None, None, 0; self.marked = None; self.pic = self.scene().addPixmap(QPixmap())
+        self.voice, self.voiced = None, []
+        self.n, self.kept, self.anchor, self.group, self.carry, self.waits, self.near, self.since, self.flows = 0, {}, None, None, False, None, None, None, None; self.edges = QTimer(self, interval=40, timeout=self.at_edge)
         self.sharp = QTimer(self, singleShot=True, interval=120, timeout=self.render_page)
-    def show_page(self, page, areas, fit=None):
-        """fit: for a scan whose letters lie beside the print. Everything on this sheet stands where it is printed."""
+    def show_page(self, page, areas, fit=None, n=0):
+        """fit: for a scan whose letters lie beside the print. Everything on this sheet stands where it is printed. n: which page of the paper"""
+        carry, self.carry = self.carry, False; same = self.range if n == self.n and page is self.page and self.anchor else None; stays = carry or same or self.anchor and n == self.n != self.anchor[0]; self.n, self.flows = n, None
         self.fit = fit; self.areas = areas
         if fit: self.areas = areas = {i: [fit.rect(r) for r in R] for i, R in areas.items()}
-        self.page, self.areas, self.chars, self.spots = page, areas, None, None; self.scan = paint.is_scan(page); self.viewport().unsetCursor(); self.choose(None); r = page.rect; self.scene().setSceneRect(0, 0, r.width, r.height); self.mark(None)
+        self.page, self.areas, self.chars, self.spots = page, areas, None, None; self.scan = paint.is_scan(page); self.viewport().unsetCursor(); self.choose(same or (self.kept.pop(n)["range"] if stays and n in self.kept else None)) if stays else self.clear(); r = page.rect; self.scene().setSceneRect(0, 0, r.width, r.height); self.mark(None); self.speak(self.voice)
     def render_page(self):
         if not self.page: return
         self.sharp.stop(); k = self.transform().m11() * self.devicePixelRatioF(); self.setBackgroundBrush(night.colour("#555", "#101010")); key = self.page, round(k, 5), night.on; same = self.drawn_as and self.drawn_as[::2] == key[::2]; self.drawn_as = self.page, k, night.on
@@ -47,15 +51,31 @@ class Sheet(QGraphicsView):
     def mark(self, i):
         for b in self.over: self.scene().removeItem(b)
         self.marked = i; pen = QPen(night.colour("#5b2bbf", "#a78be8"), 1.2); pen.setCosmetic(True); self.over = self.boxes(self.areas.get(i, []), pen, QColor(150, 115, 250, 55) if night.on else QColor(120, 70, 220, 40))
+        for b in self.over: b.setZValue(.4)
+        self.apart()
+    def speak(self, i):
+        """The sentence that is read aloud: beside the one that is chosen, and under it where they are the same. A deep green, far from the choice and from what is marked in Zotero"""
+        for b in self.voiced: self.scene().removeItem(b)
+        self.voice = i; pen = QPen(night.colour("#547b3c", "#93c574"), 1.2); pen.setCosmetic(True); self.voiced = self.boxes(self.areas.get(i, []), pen, QColor(110, 175, 75, 80) if night.on else QColor(84, 123, 60, 62))
+        for b in self.voiced: b.setZValue(.3)
+        self.apart()
+    def apart(self):
+        """The choice is a frame only where the same sentence is read aloud: the two colours together would be grey"""
+        for b in self.over: b.setBrush(Qt.NoBrush if self.marked == self.voice else QColor(150, 115, 250, 55) if night.on else QColor(120, 70, 220, 40))
+    def seen(self, i):
+        """Whether any of it is in view"""
+        r = self.mapToScene(self.viewport().rect()).boundingRect(); return self.isVisible() and any(r.intersects(QRectF(a, b, c - a, d - b)) for a, b, c, d in self.areas.get(i, []))
+    def share(self, i): return 0  # upright.py: how much of a sentence can be read before the next screen has to come
     def lines(self, L):
         """L: [(places, colour, sure)]: what is marked in Zotero. A rule under the words as well as the colour, for a screen in black and white; broken where only a part of the sentence is marked."""
         for b in self.drawn: self.scene().removeItem(b)
         self.drawn = []
         for R, colour, sure in L:
             c = QColor(colour); pale = QColor(c); pale.setAlpha(60 if night.on else 75); pen = QPen(c if night.on else c.darker(150), 1.4, Qt.SolidLine if sure else Qt.DashLine); pen.setCosmetic(True); B = self.boxes(R, QPen(Qt.NoPen), pale)
-            for a, _, x, d in R: l = QGraphicsLineItem(a, d, x, d); l.setPen(pen); self.scene().addItem(l); B.append(l)
+            for r in R: l = QGraphicsLineItem(*self.rule(r)); l.setPen(pen); self.scene().addItem(l); B.append(l)
             for b in B: b.setZValue(.5)
             self.drawn += B
+    def rule(self, r): return r[0], r[3], r[2], r[3]
     def bring(self, i):
         if self.areas.get(i): a = self.areas[i]; self.ensureVisible(QRectF(a[0][0], a[0][1], 1, min(a[-1][3] - a[0][1], self.viewport().height() / self.transform().m11() - 40)), 0, 30)
     def at(self, p): return next((i for i, R in self.areas.items() if any(a <= p.x() <= c and b - 1 <= p.y() <= d + 1 for a, b, c, d in R)), None)
@@ -70,9 +90,9 @@ class Sheet(QGraphicsView):
         if self.chars is None:
             self.chars = self.letters_of(self.page, self.fit)
         return self.chars
-    def nearest(self, p):
-        L = self.letters(); x, y = p.x(), p.y()
-        return min(range(len(L)), key=lambda k: max(L[k][0][1] - y, y - L[k][0][3], 0) * 20 + abs((L[k][0][0] + L[k][0][2]) / 2 - x)) if L else None
+    def nearest(self, p, among=None):
+        L = self.letters(); x, y = p.x(), p.y(); among = range(len(L)) if among is None else among
+        return min(among, key=lambda k: max(L[k][0][1] - y, y - L[k][0][3], 0) * 20 + abs((L[k][0][0] + L[k][0][2]) / 2 - x)) if L and among else None
     by_word = False  # a language with spaces between its words: they are chosen whole
     def whole(self, a, b):
         """The places of the words between and around these two letters"""
@@ -87,7 +107,69 @@ class Sheet(QGraphicsView):
         for b in self.chosen: self.scene().removeItem(b)
         self.range, self.chosen = r, []
         if r:
-            pen = QPen(night.colour("#0050c8", "#7db4f0"), 1, Qt.DashLine); pen.setCosmetic(True); self.chosen = self.boxes(match.lines((k, b) for b, _, _, k in self.letters()[r[0]:r[1] + 1]).values(), pen, QColor(80, 150, 240, 70) if night.on else QColor(0, 90, 220, 50))
+            pen = QPen(night.colour("#0050c8", "#7db4f0"), 1, Qt.DashLine); pen.setCosmetic(True); self.chosen = self.boxes(match.lines((L[k][3], L[k][0]) for L in (self.letters(),) for k in self.taken()).values(), pen, QColor(80, 150, 240, 70) if night.on else QColor(0, 90, 220, 50))
+    # what is chosen may run over several pages: kept = the parts on the pages that are not seen now, anchor = (page, letter) where the mouse was pressed
+    kind_of, part = lambda self, i: "body", lambda self, v: {}  # from app.py: the kind of a sentence; what is chosen on this page, for later
+    paged = True  # flow.py has no pages to turn
+    some = property(lambda self: bool(self.range or self.kept))
+    pressing = property(lambda self: self.start is not None)  # the mouse is pressed
+    choosing = property(lambda self: self.pressing or self.some)  # what comes by itself waits until the words have been dealt with
+    def clear(self): self.kept, self.anchor, self.group, self.start, self.waits, self.since = {}, None, None, None, None, None; self.edges.stop(); self.choose(None)
+    def flow(self):
+        """The letters one goes through with the mouse, in order: the text without the notes, headings of the page and figures; or the notes alone; or all, if it began elsewhere"""
+        if self.flows is None:
+            L = self.letters(); own = {x[0]: "text" if (k := self.kind_of(i)) not in ("note", "figure") else k for i, X in match.owned(self).items() for x in X}; self.flows = {None: list(range(len(L)))}; last = None
+            for k, x in enumerate(L):
+                g = own.get(k) or (last[0] if last and last[1] == x[3] else None); last = g and (g, x[3])  # a blank, or a sign that no sentence has, goes with its line
+                if g: self.flows.setdefault(g, []).append(k)
+        return self.flows.get(self.group, [])
+    def taken(self):
+        """Which letters of this page are chosen"""
+        return [k for k in self.flow() if self.range[0] <= k <= self.range[1]] if self.range else []
+    def begin(self, p):
+        self.group = None; k = self.nearest(p)
+        if k is None: return
+        self.flow(); self.group = next((g for g, L in self.flows.items() if g and k in L), None); self.anchor = self.n, k; self.edges.start()
+    def beyond(self, pos):
+        """1: below all the letters one goes through, -1: above them, 0: among them"""
+        F, L, b, y = self.flow(), self.letters(), self.verticalScrollBar(), self.mapToScene(pos).y()
+        if not F: return 1
+        if y > max(L[k][0][3] for k in F) + 3 or pos.y() >= self.viewport().height() - 6 and b.value() >= b.maximum(): return 1
+        return -1 if y < min(L[k][0][1] for k in F) - 3 or pos.y() < 6 and b.value() <= b.minimum() else 0
+    def words_in(self, a, b, before, after):
+        """before, after: the choice goes on from or to another page there, so that nothing is cut off, not the hyphen of a divided word either"""
+        r = self.whole(a, b) if self.by_word else (a, b); return (a if before else r[0], b if after else r[1]) if r else (a, b) if before and after else None
+    def reach(self, pos):
+        """The mouse is here: chosen up to this place"""
+        F = self.flow(); at, k = self.anchor; d = self.beyond(pos)
+        if not F: return self.choose(None)
+        e = F[-1] if d > 0 else F[0] if d < 0 else self.nearest(self.mapToScene(pos), F); a = k if self.n == at else F[0] if self.n > at else F[-1]; self.choose(self.words_in(min(a, e), max(a, e), self.n > at, self.n < at))
+    def turning(self, n):
+        """Another page is about to be shown. While the mouse is pressed the choice goes on there; after that it stays as long as one turns among its own pages."""
+        if n == self.n: return
+        if self.start is None:
+            if self.kept and n in self.kept:
+                if self.range: self.kept[self.n] = {**self.part(self), "range": self.range}
+                self.carry = True
+            return
+        if not self.anchor or abs(n - self.n) > 1: return
+        d, F, (at, k) = n - self.n, self.flow(), self.anchor
+        if (self.n - at) * d >= 0 and F:
+            self.choose(self.words_in(k if self.n == at and d > 0 else F[0], k if self.n == at and d < 0 else F[-1], self.n != at or d < 0, self.n != at or d > 0))
+            if self.range: self.kept[self.n] = {**self.part(self), "range": self.range}
+        else: self.kept.pop(self.n, None)  # back towards where it began
+        self.carry, self.waits, self.since = True, self.near or self.start, None
+    def at_edge(self):
+        """With the mouse pressed: at the border of the window the page moves on; below the text the next page comes after a moment"""
+        p, b = self.near, self.verticalScrollBar()
+        if p is None or self.start is None or not self.anchor or self.waits: return
+        h = self.viewport().height(); s = (p.y() >= h - 6) - (p.y() < 6); old = b.value()
+        if s: b.setValue(old + s * max(4, h // 30))
+        if b.value() != old: self.since = None; return self.reach(p)
+        d = self.beyond(p)
+        if not d or not self.paged or d < 0 and self.n <= self.anchor[0]: self.since = None  # upwards only back to where it began: one often goes a little too far
+        elif self.since is None: self.since = time.monotonic()
+        elif time.monotonic() - self.since > .6: self.since = None; self.turn.emit(2 if d > 0 else -1)
     def spot(self, pos):
         """The sentence to which a number under the mouse leads"""
         if self.spots is None: self.spots = self.find_spots(self) if self.page else []; self.refs = self.find_refs(self) if self.page else []; self.seek.stop()
@@ -104,24 +186,26 @@ class Sheet(QGraphicsView):
         return True
     def mousePressEvent(self, e):
         super().mousePressEvent(e); self.used.emit(self)
-        if e.button() == Qt.LeftButton: self.start = e.position().toPoint(); self.choose(None)
+        if e.button() == Qt.LeftButton: self.clear(); self.start = self.near = e.position().toPoint(); self.first = self.mapToScene(self.start)  # the page may be scrolled before the mouse moves
     def mouseMoveEvent(self, e):
         super().mouseMoveEvent(e)
         if self.spots is None: self.seek.start()  # looked for when the mouse rests
         elif not e.buttons(): self.viewport().setCursor(Qt.PointingHandCursor) if self.spot(e.position().toPoint()) or self.leads(self.ref(e.position().toPoint())[0]) else self.viewport().unsetCursor()
-        if self.start and e.buttons() & Qt.LeftButton and (e.position().toPoint() - self.start).manhattanLength() > 6:
-            a, b = self.nearest(self.mapToScene(self.start)), self.nearest(self.mapToScene(e.position().toPoint()))
-            if a is not None: self.choose(self.whole(min(a, b), max(a, b)) if self.by_word else (min(a, b), max(a, b)))
+        if self.start is None or not e.buttons() & Qt.LeftButton: return
+        p = self.near = e.position().toPoint()
+        if not self.anchor and (p - self.start).manhattanLength() > 6: self.begin(self.first)
+        if self.waits and (p - self.waits).manhattanLength() > 20 and not self.beyond(p): self.waits = None  # a page has just been turned and the mouse is still at its foot
+        if self.anchor and not self.waits: self.reach(p)
     def mouseReleaseEvent(self, e):
         super().mouseReleaseEvent(e)
-        at, self.start = self.start, None
-        if not at or self.range: return
+        at, self.start, self.waits = self.start, None, None; self.edges.stop()
+        if at and self.some: return self.swept.emit(self)
+        if not at or self.anchor and self.anchor[0] != self.n: return
         if i := self.spot(at): self.leapt = time.monotonic(); self.leap.emit(i)
         elif self.leads(r := self.ref(at)[0]): self.meant = r; self.once.start(QApplication.doubleClickInterval())  # a double click opens the sentence below, not the shelf
         elif i := self.at(self.mapToScene(at)): self.picked.emit(i)
     def mouseDoubleClickEvent(self, e):
-        self.once.stop()
-        self.start = None
+        self.once.stop(); self.start = None
         if e.button() == Qt.LeftButton and time.monotonic() - self.leapt > .6 and (i := self.at(self.mapToScene(e.position().toPoint()))): self.opened.emit(i)
     def contextMenuEvent(self, e): self.used.emit(self); self.menu.emit(self, e)
     def word(self, p):
@@ -146,6 +230,7 @@ class Sheet(QGraphicsView):
             self.edge = now
         else:
             super().wheelEvent(e); self.edge = now if b.value() in (b.maximum(), b.minimum()) else 0
+            if self.start is not None and self.anchor: self.waits = None; self.reach(self.near)
     def keyPressEvent(self, e):
         b = self.verticalScrollBar(); back = bool(e.modifiers() & Qt.ShiftModifier)
         k = e.key(); once = not e.isAutoRepeat()

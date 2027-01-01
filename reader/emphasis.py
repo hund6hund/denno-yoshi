@@ -53,15 +53,19 @@ def of(s, lines):
     return [m for m in marks if re.search(r"[^\W\d_]{2}", text[m[0]:m[1]]) and not re.fullmatch(r"\W*\w{2}\W*", text[m[0]:m[1]])]  # single letters are often taken for italic by mistake
 
 def add(doc, pdf, seen=None, words=None):
-    """Fill in s["em"] and doc["emphasis"]: "read", or "ink" where the picture of a scan had to tell it ("none" in papers read before that was tried). seen: a dict that keeps what was read of the pages"""
-    seen = {} if seen is None else seen; known = seen.setdefault("done", {}); pages = sorted({p for s in doc["sentences"] for p in s["pages"]})
+    """Fill in s["em"] and doc["emphasis"]: "read", or "ink" where the picture of a scan had to tell it ("none" in papers read before that was tried). seen: a dict that keeps what was read of the pages; with "old" in it if the sentences were made by other rules then"""
+    seen = {} if seen is None else seen; old = seen.pop("old", False); known = seen.setdefault("done", {}); pages = sorted({p for s in doc["sentences"] for p in s["pages"]})
     for p in pages:
         if p not in seen: L = letters(pdf[p - 1]); seen[p] = L if any(c[2] for _, C in L for c in C) else []; known[p] = any(pymupdf.Rect(i["bbox"]).get_area() > .7 * abs(pdf[p - 1].rect.get_area()) for i in pdf[p - 1].get_image_info())
     scans = sum(known[p] for p in pages) > .6 * len(pages); drawn = scans and not any(c[2] == "italic" for p in pages for _, C in seen[p] for c in C); lines = seen
     if drawn:
-        if "faint" not in seen: n = min(len(pages), 10); seen["faint"] = ink.faint([pdf[pages[(2 * k + 1) * len(pages) // (2 * n)] - 1] for k in range(n)])
+        at = {p: [] for p in pages}; [at[q[0]].append(q[1:]) for s in doc["sentences"] for q in s["rects"] if q[0] in at]
+        if old:  # what a page gave depends on where its sentences stand: only where that is the same it still holds
+            same = seen.get("of") == pages; stale = [p for p in pages if not same or seen.get(("at", p)) != repr(at[p])]; [seen.pop(("ink", p), None) for p in stale]; same or seen.pop("faint", None)
+            if stale: [known.pop(k) for k in [k for k in known if isinstance(k, tuple)]]
+        if "faint" not in seen: n = min(len(pages), 10); seen["faint"] = ink.faint([pdf[pages[(2 * k + 1) * len(pages) // (2 * n)] - 1] for k in range(n)]); seen["of"] = pages
         for p in pages:
-            if ("ink", p) not in seen: L = printed(pdf[p - 1], [q[1:] for s in doc["sentences"] for q in s["rects"] if q[0] == p], seen["faint"]); seen["ink", p] = L if any(c[2] for _, C in L for c in C) else []
+            if ("ink", p) not in seen: L = printed(pdf[p - 1], at[p], seen["faint"]); seen["ink", p] = L if any(c[2] for _, C in L for c in C) else []; seen["at", p] = repr(at[p])
         lines = {p: seen["ink", p] for p in pages}
     def get(s):  # the paper is read again after every correction; most sentences are as they were
         if not any(lines[p] for p in s["pages"]): return []

@@ -6,7 +6,7 @@ def icons():
     b = open(os.path.join(HOME, "viewer", "yoshi.ico"), "rb").read(); L = [struct.unpack_from("<BBBBHHII", b, 6 + 16 * i) for i in range(struct.unpack_from("<H", b, 4)[0])]
     return {e[0] or 256: b[e[7]:e[7] + e[6]] for e in L}
 def pack(out, home):
-    app = os.path.join(home, "電脳余師.exe"); app = app if os.path.exists(app) else ""  # where it was installed
+    own, python = os.path.join(home, "電脳余師.exe"), os.path.join(home, "viewer", ".venv", "Scripts", "pythonw.exe"); app = own if os.path.exists(own) else python if os.path.exists(os.path.join(home, "installed")) else ""  # where it was installed; the form without the .exe is opened by its Python
     assert app or not set(home) & set(' &^%!"'), "start-*.cmd is started without quotes"
     with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
         for name in ("manifest.json", "bootstrap.js", "locale/ja-JP/taiyaku-reader.ftl"):

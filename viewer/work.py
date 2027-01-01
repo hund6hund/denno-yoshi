@@ -1,6 +1,7 @@
 """Translating from the window: the queue and its automatic feeding, PLaMo's start, and the dialogs for words kept in the original."""
 import collections, ctypes, glob, html, os, re, socket, struct, subprocess, time, unicodedata
 from PySide6.QtCore import QObject, Qt, QTimer, Signal
+from PySide6.QtGui import QKeySequence, QShortcut
 from PySide6.QtWidgets import QAbstractItemView, QCheckBox, QComboBox, QDialog, QFormLayout, QHBoxLayout, QHeaderView, QLabel, QListWidget, QListWidgetItem, QLineEdit, QPushButton, QTabBar, QTableWidget, QTableWidgetItem, QTreeWidget, QTreeWidgetItem, QVBoxLayout
 import keep, names, pages, refer, terms, translate, where
 
@@ -42,6 +43,7 @@ class Work(QObject):
         L = [s for s in P.doc["sentences"] if s["pages"][-1] >= n and s["kind"] not in ("literature", "figure") and P.lacks(s, self.worker.engine)]
         return [s["id"] for s in sorted(L, key=lambda s: (s["pages"][0], 1) if s["kind"] == "note" or s.get("par") is None else (first[s["par"], s["kind"]], 0))]
     def through(self):
+        if self.w.paper.japanese: return
         if no := lacking(self.worker.engine): return self.said.emit(no)
         n = self.w.n; ids = self.rest(n); time = minutes(self.w.paper, ids, self.worker.engine)
         if not ids: return self.said.emit("最後まで翻訳済みです")
@@ -51,7 +53,8 @@ class Work(QObject):
     def resume(self):
         n = self.goal()
         if not n: return
-        with self.worker.wake: self.worker.todo = [j for j in self.worker.todo if j[5] is None or j[1] not in self.run]
+        if self.w.paper.japanese: return self.give_up()
+        with self.worker.wake: self.worker.todo = [j for j in self.worker.todo if j[5] or j[1] not in self.run]
         ids = self.rest(n); self.run = set(ids); self.ask(ids)
         if not ids: self.give_up()
         elif self.auto: self.settle.start()  # what is in view goes first
@@ -60,23 +63,33 @@ class Work(QObject):
     def follow(self):
         """What is in view, then the page after it, their notes, and the two pages after that"""
         w, P = self.w, self.w.paper
-        if not self.auto or w.isMinimized() or w.behind.on or P.doc["language"] == "ja": return
+        if not self.auto or w.isMinimized() or w.behind.on or P.japanese: return
         if no := lacking(self.worker.engine): return self.said.emit(no)
         seen = w.right.top(); L = [s for n in (w.n, w.n + 1) for s in P.on.get(n, []) if n == w.n or s["pages"][0] == n]; L = [s for s in L if P.lacks(s, self.worker.engine)]
         text, notes = [s["id"] for s in L if s["kind"] != "note"], [s["id"] for s in L if s["kind"] == "note"]
         if not w.facing:  # notes printed at the end of the book stand beside the text here
             notes += [x["id"] for s in L if s["pages"][0] == w.n for l in s["links"] for x in P.notes.get(P.goal(l), []) if x["id"] not in notes and P.lacks(x, self.worker.engine)]
         order = {s["id"]: k for k, s in enumerate(P.doc["sentences"])}; top = order.get(seen[0], 0) if seen else 0; text = [i for i in text if order[i] >= top] + [i for i in text if order[i] < top]
-        for n in (w.n + 2, w.n + 3):
+        for n in range(w.n + 2, w.n + (4 if w.facing else 11)):  # 通読 goes on without a stop
             M = [s for s in P.on.get(n, []) if s["pages"][0] == n and s["id"] not in notes and P.lacks(s, self.worker.engine)]; notes += [s["id"] for s in sorted(M, key=lambda s: s["kind"] == "note")]
+            if not w.facing: had = set(notes); notes += [x["id"] for s in M for l in s["links"] for x in P.notes.get(P.goal(l), []) if x["id"] not in had and P.lacks(x, self.worker.engine)]
         self.worker.add(P.store, P.doc, text + notes, auto=True); self.was = self.was or self.left() > 0; w.watch.start(400)
     def use(self, engine):
         """8B or 2B for this paper"""
         self.worker.use(engine)
         if self.auto: self.settle.start()
     def ask(self, ids, force=False, engine=None, anew=False):
+        P = self.w.paper; ids = [i for i in ids if i in P.by and P.foreign(P.by[i])]
+        if not ids: return 0
         if no := lacking(engine or self.worker.engine): self.said.emit(no); return 0
         n = self.worker.add(self.w.paper.store, self.w.paper.doc, ids, force, engine=engine, anew=anew); self.was = self.was or n > 0; self.w.watch.start(400); return n
+    def again(self, ids):
+        """Once more, by the model that is chosen; but what the large one has translated is not left to the small one"""
+        return self.ask(ids, True, translate.FULL if self.worker.engine == translate.FULL else None)
+    def mended(self, before):
+        """The letters were put right: what reads otherwise now is translated once more, all of it together, and so is what was not there before where the page is translated. before: the sentences as they read. One's own translations stay."""
+        P = self.w.paper; S, D = P.store, P.store.drafts; there = {n for s in P.doc["sentences"] if s["id"] in D for n in s["pages"]}; own = lambda i: (m := S.mine.get(i)) and m["use"]
+        self.again([s["id"] for s in P.doc["sentences"] if s["kind"] not in ("literature", "figure") and P.foreign(s) and not own(s["id"]) and (D[s["id"]]["source"] != s["text"] if s["id"] in D else s["text"] not in before and there & set(s["pages"]))])
     def set_auto(self, on):
         self.auto = on; self.w.places["auto"] = on; self.w.save.start()
         if on: self.follow()
@@ -114,8 +127,8 @@ class KeepWord(QDialog):
     def __init__(self, window, words, first=""):
         super().__init__(window); self.w = window; self.setWindowTitle("術語に指定"); self.setMinimumWidth(460); self.box = QVBoxLayout(self)
         self.choice = QComboBox(); self.choice.setEditable(True); self.choice.addItems(words); self.choice.setAccessibleName("語"); self.choice.setEditText(first); self.forms = QLabel(); self.forms.setWordWrap(True); self.forms.hide()
-        self.here, self.everywhere = button("この論文のみ", lambda: self.add(False)), button("すべての論文", lambda: self.add(True)); self.more = QLabel(); self.more.setWordWrap(True); self.more.linkActivated.connect(self.choice.setEditText)
-        self.tree = QTreeWidget(); self.tree.setHeaderHidden(True); self.tree.setAccessibleName("関連語"); self.tree.setMinimumHeight(300); self.tree.itemChanged.connect(lambda *_: self.ready()); self.tree.hide(); self.kin = button("関連語", self.unfold); line = row(self.here, self.everywhere, self.kin)
+        self.scope = scope(); self.scope.setCurrentIndex(1); self.scope.currentIndexChanged.connect(lambda _: self.ready()); self.yes, self.no = button("指定", lambda: self.add(self.scope.currentIndex() == 0)), button("キャンセル", self.reject); self.more = QLabel(); self.more.setWordWrap(True); self.more.linkActivated.connect(self.choice.setEditText)
+        self.tree = QTreeWidget(); self.tree.setHeaderHidden(True); self.tree.setAccessibleName("関連語"); self.tree.setMinimumHeight(300); self.tree.itemChanged.connect(lambda *_: self.ready()); self.tree.hide(); self.kin = button("関連語", self.unfold); line = row(self.yes, self.kin, self.scope, self.no)
         self.box.addWidget(self.choice); self.box.addWidget(self.forms); self.box.addWidget(self.tree); self.box.addLayout(line); self.box.addWidget(self.more); self.choice.editTextChanged.connect(self.typed); self.typed()
     def typed(self, *_):
         """Nothing of the paper is looked at to put a word in, neither at opening nor at typing"""
@@ -146,46 +159,101 @@ class KeepWord(QDialog):
         return words, ids
     def ready(self):
         w, words = self.text(), self.ticked()[0]
-        for b, L in zip((self.here, self.everywhere), self.w.paper.store.words()): b.setEnabled(bool(w and (words or w not in L)))
+        self.yes.setEnabled(bool(w and (words or w not in self.w.paper.store.words()[self.scope.currentIndex() == 0])))
     def add(self, everywhere):
         P = self.w.paper; words, ids = self.ticked(); old = P.store.words()
         try: word, at = keep.listed(self.text(), P.doc["sentences"], P.store.lang)
         except ValueError: return
         if not words or word not in [*old[0], *old[1]]: words = [word, *words]; ids |= set(at)  # what is a term already stays where it is when others join it
         P.store.keep(words, everywhere); P.pattern = P.store.pattern(); ids = due(P, ids); self.w.words_changed()
-        for x in (self.choice, self.here, self.everywhere, self.more, self.tree, self.kin): x.hide()
+        for x in (self.choice, self.yes, self.scope, self.no, self.more, self.tree, self.kin): x.hide()
         self.forms.setText("、".join(f"<b>{w}</b>" for w in words)); self.forms.show(); self.adjustSize(); self.box.addLayout(row(button("{n}文を再翻訳".format(n=len(ids)) + minutes(P, ids), lambda: (self.w.work.ask(ids, True), self.accept())), button("今後の訳のみ", self.accept)) if ids else row(button("閉じる", self.accept)))
 
 class Term(QDialog):
     """How a word is to be translated from now on"""
     def __init__(self, window, s, words, first="", ja=""):
-        super().__init__(window); self.w = window; self.setWindowTitle("用語集"); self.setMinimumWidth(460); self.box = QVBoxLayout(self); D = window.paper.doc; self.lang, self.authors = translate.language(s["text"], D["language"]), D["authors"] or []
+        super().__init__(window); self.w = window; self.setWindowTitle("用語集に追加"); self.setMinimumWidth(460); self.box = QVBoxLayout(self); D = window.paper.doc; self.lang = translate.language(s["text"], D["language"])
         self.choice = QComboBox(); self.choice.setEditable(True); self.choice.addItems(words); self.choice.setAccessibleName("原語"); self.choice.setEditText(first); self.line = QLineEdit(ja); self.line.setPlaceholderText("訳語"); self.line.setAccessibleName("訳語"); self.forms = QLabel(); self.forms.setWordWrap(True)
-        self.keepb, self.off = button("保存", self.put), button("削除", self.drop)
+        self.keepb, self.off, self.no = button("保存", self.put), button("削除", self.drop), button("キャンセル", self.reject)
         for x in (self.choice, self.line, self.forms): self.box.addWidget(x)
-        self.box.addLayout(row(self.keepb, self.off)); self.choice.editTextChanged.connect(self.look); self.line.textChanged.connect(self.ready); self.line.returnPressed.connect(self.put); self.look(); (self.line if first else self.choice).setFocus()
+        self.box.addLayout(row(self.keepb, self.off, self.no)); self.choice.editTextChanged.connect(self.look); self.line.textChanged.connect(self.ready); self.line.returnPressed.connect(self.put); self.look(); (self.line if first else self.choice).setFocus()
     def look(self, *_):
         """Only the glossary is looked at while the reader types, never the paper"""
-        self.word = terms.clean(self.choice.currentText()); self.old = terms.entry(self.word, self.lang, self.authors); self.word = self.old[2] if self.old else self.word
-        self.forms.setText(f"<b>{html.escape(self.word)}</b>　" + "いまの訳語：{ja}".format(ja=html.escape(self.old[3])) if self.old else ""); self.off.setVisible(bool(self.old)); self.ready()
+        self.word = terms.clean(self.choice.currentText()); self.old = terms.entry(self.word, self.lang); self.word = self.old[2] if self.old else self.word
+        self.forms.setText(f"<b>{html.escape(self.word)}</b>　" + "いまの訳語：{ja}".format(ja=html.escape(self.old[3])) if self.old else ""); self.off.setEnabled(bool(self.old)); self.ready()
     def ready(self, *_): ja = terms.clean(self.line.text()); self.keepb.setEnabled(bool(self.word and ja and not (self.old and self.old[3] == ja)))
     def put(self):
         if not self.keepb.isEnabled(): return
         if not self.old:  # a new word goes in as it stands in dictionaries, if the paper has it so
             try: self.word = keep.listed(self.word, self.w.paper.doc["sentences"], self.lang)[0]
             except ValueError: pass
-        self.after(terms.put(self.word, self.line.text(), self.lang, self.authors))
-    def drop(self): terms.drop(self.word, self.lang, self.authors); self.w.words_changed(); self.accept()
+        self.after(terms.put(self.word, self.line.text(), self.lang))
+    def drop(self): terms.drop(self.word, self.lang); self.w.words_changed(); self.accept()
     def after(self, src):
         P = self.w.paper; ids = terms.settle(P, src, self.lang); self.w.words_changed()
-        for x in (self.choice, self.line, self.keepb, self.off): x.hide()
+        for x in (self.choice, self.line, self.keepb, self.off, self.no): x.hide()
         self.forms.setText(f"<b>{html.escape(src)}</b> → {html.escape(terms.clean(self.line.text()))}"); self.box.addLayout(row(button("{n}文を再翻訳".format(n=len(ids)) + minutes(P, ids), lambda: (self.w.work.ask(ids, True, anew=True), self.accept())), button("今後の訳のみ", self.accept)) if ids else row(button("閉じる", self.accept)))
+
+class NewWord(QDialog):
+    """A word to be put into the glossary, with its translation"""
+    def __init__(self, parent):
+        super().__init__(parent); self.setWindowTitle("用語集に追加"); self.setMinimumWidth(360); self.src, self.ja = QLineEdit(), QLineEdit(); box = QVBoxLayout(self); form = QFormLayout(); form.addRow("原語", self.src); form.addRow("訳語", self.ja)
+        yes = button("追加", self.accept, False); yes.setDefault(True); [x.textChanged.connect(lambda _: yes.setEnabled(bool(terms.clean(self.src.text()) and terms.clean(self.ja.text())))) for x in (self.src, self.ja)]; box.addLayout(form); box.addLayout(row(yes, button("キャンセル", self.reject)))
+
+class Glossary(QDialog):
+    """Every word of the glossaries that counts for this paper, whichever list it stands in: it can be looked up, given another translation, or taken out. What is to be translated again waits until the reader says so."""
+    def __init__(self, window):
+        super().__init__(window); self.w = window; self.lang = window.paper.doc["language"]; self.setWindowTitle("用語集（{name}）".format(name=dict(de="ドイツ語", en="英語").get(self.lang, self.lang))); self.setMinimumSize(520, 560); box = QVBoxLayout(self); self.due, self.by = {}, (0, False)  # due: {word: the drafts that say something else since it was changed}; by: the column it is put in order by, and whether from the end
+        self.line = QLineEdit(); self.line.setPlaceholderText("検索"); self.line.setAccessibleName("検索"); self.line.textChanged.connect(lambda _: self.fill())
+        self.table = QTableWidget(0, 3); self.table.setAccessibleName("用語集"); self.table.setHorizontalHeaderLabels(["原語", "訳語", "文"]); self.table.verticalHeader().hide(); h = self.table.horizontalHeader(); h.setSectionResizeMode(QHeaderView.Stretch); h.setSectionResizeMode(2, QHeaderView.Fixed); self.table.setColumnWidth(2, 64); h.setSectionsClickable(True); h.sectionClicked.connect(self.sort); self.table.setSelectionBehavior(QAbstractItemView.SelectRows); self.table.itemChanged.connect(self.changed); self.table.itemSelectionChanged.connect(lambda: self.off.setEnabled(bool(self.chosen())))
+        self.off = button("削除", self.drop, False); self.again = button("", lambda: (window.work.ask(self.ids(), True, anew=True), self.accept())); key = QShortcut(QKeySequence("Delete"), self.table); key.setContext(Qt.WidgetShortcut); key.activated.connect(self.drop)
+        for x in (self.line, self.table): box.addWidget(x)
+        box.addLayout(row(button("追加", self.add), self.off, self.again, button("閉じる", self.accept))); self.count(); self.was = {a: b for a, b, _ in self.G}; self.fill()
+    def count(self):
+        """At opening and after a change, never while the reader types"""
+        self.G = terms.counting(self.lang); self.at = {a: f for a, _, f in self.G}; self.felt = terms.felt(self.w.paper, self.G, self.lang)
+    def fill(self, on=None):
+        """on: the word to stand on. Beside each: how many sentences of this paper were translated with it"""
+        t = keep.fold(self.line.text().strip()).lower(); G, felt = self.G, self.felt; bare = lambda t: "".join(c for c in unicodedata.normalize("NFD", t.casefold()) if not unicodedata.combining(c))
+        L = sorted(((a, b, len(felt.get(a, set()) | set(self.due.get(a, ())))) for a, b, _ in G if t in keep.fold(a).lower() or t in keep.fold(b).lower()), key=lambda x: (bare(x[0]), x[0])); c, back = self.by; L.sort(key=lambda x: x[2] if c == 2 else bare(x[c]), reverse=back)
+        self.table.blockSignals(True); self.table.clearSelection(); self.table.setRowCount(len(L))
+        for k, x in enumerate(L):
+            for c, t in enumerate(x): i = QTableWidgetItem(str(t)); i.setFlags(i.flags() if c == 1 else i.flags() & ~Qt.ItemIsEditable); self.table.setItem(k, c, i)
+        self.table.blockSignals(False); k = next((k for k, x in enumerate(L) if x[0] == on), None)
+        if k is not None: self.table.setCurrentCell(k, 1); self.table.scrollToItem(self.table.item(k, 0), QAbstractItemView.PositionAtCenter)
+        self.off.setEnabled(bool(self.chosen())); ids = self.ids(); self.again.setVisible(bool(ids)); self.again.setText("{n}文を再翻訳".format(n=len(ids)) + minutes(self.w.paper, ids))
+    def sort(self, c):
+        """A click on a heading: in order by it, a second one the other way round. The numbers begin with the largest: a word that is felt too much is found there."""
+        self.by = c, not self.by[1] if self.by[0] == c else c == 2; h = self.table.horizontalHeader(); h.setSortIndicatorShown(True); h.setSortIndicator(c, Qt.DescendingOrder if self.by[1] else Qt.AscendingOrder); self.fill(); self.table.scrollToTop()
+    def ids(self): P = self.w.paper; return sorted({i for L in self.due.values() for i in L if i in P.by}, key=P.at.get)
+    def said(self): return {a: b for a, b, _ in self.G}
+    def chosen(self): return [self.table.item(x.row(), 0).text() for x in self.table.selectionModel().selectedRows()]
+    def changed(self, i):
+        src, ja = self.table.item(i.row(), 0).text(), terms.clean(i.text())
+        if ja and ja != self.said().get(src): self.put(src, ja)
+        QTimer.singleShot(0, lambda: self.fill(src))  # not while the cell is still being written
+    def put(self, src, ja): terms.change(src, ja, self.at[src]); ids = terms.settle(self.w.paper, src, self.lang); self.due.pop(src, None) if self.was.get(src) == ja else self.due.update({src: ids}); self.count(); self.w.words_changed()  # as it was at first: nothing to do
+    def drop(self):
+        for src in (L := self.chosen()): terms.change(src, None, self.at[src]); self.due[src] = terms.gone(self.w.paper, src, self.lang)
+        if L: self.count(); self.w.words_changed(); self.fill()
+    def add(self):
+        d = NewWord(self)
+        if d.exec(): self.enter(terms.clean(d.src.text()), terms.clean(d.ja.text()))
+    def enter(self, src, ja):
+        """A word that is there already gets this translation"""
+        G = self.said(); old = src if src in G else next((a for a in G if a.lower() == src.lower()), None)
+        if not old:
+            try: src = keep.listed(src, self.w.paper.doc["sentences"], self.lang)[0]  # as it stands in dictionaries, if the paper has it so
+            except ValueError: pass
+            old = src if src in G else None
+        if not old: terms.append(src, ja, self.lang); old = src; self.count()
+        self.put(old, ja); self.line.blockSignals(True); self.line.clear(); self.line.blockSignals(False); self.fill(old)
 
 class Original(QDialog):
     """Which book in Zotero is the original of this translation, for all papers"""
     def __init__(self, window, r):
-        super().__init__(window); self.w, self.r = window, r; self.setWindowTitle("原著"); self.setMinimumSize(560, 360); box = QVBoxLayout(self); t = QLabel(html.escape(r.found.book())); t.setWordWrap(True); self.line = QLineEdit(); self.line.setPlaceholderText("検索"); self.line.setAccessibleName("検索"); self.list = QListWidget()
-        self.yes, self.off = button("指定", self.put, False), button("削除", self.drop); self.off.setVisible(bool(window.original(r))); self.yes.setDefault(True)
+        super().__init__(window); self.w, self.r = window, r; self.setWindowTitle("原著"); self.setMinimumSize(560, 360); box = QVBoxLayout(self); t = QLabel(html.escape(r.found.book())); t.setWordWrap(True); self.line = QLineEdit(); self.line.setPlaceholderText("検索"); self.line.setAccessibleName("検索"); self.list = QListWidget(); self.list.setAccessibleName("原著")
+        self.yes, self.off = button("指定", self.put, False), button("削除", self.drop); self.off.setEnabled(bool(window.original(r))); self.yes.setDefault(True)
         for x in (t, self.line, self.list): box.addWidget(x)
         box.addLayout(row(self.yes, self.off, button("キャンセル", self.reject))); self.line.textChanged.connect(self.fill); self.list.currentRowChanged.connect(lambda k: self.yes.setEnabled(k >= 0)); self.list.itemDoubleClicked.connect(lambda _: self.put()); self.fill(); self.list.setFocus()
     def fill(self, *_):
@@ -210,9 +278,9 @@ def due(P, among=None):
 
 class KeptWords(QDialog):
     def __init__(self, window):
-        super().__init__(window); self.w = window; self.setWindowTitle("術語指定"); self.setMinimumSize(420, 320); box = QVBoxLayout(self); self.list = QListWidget(); box.addWidget(self.list)
+        super().__init__(window); self.w = window; self.setWindowTitle("術語に指定"); self.setMinimumSize(420, 320); box = QVBoxLayout(self); self.list = QListWidget(); self.list.setAccessibleName("術語"); box.addWidget(self.list)
         self.off = button("削除", self.remove); self.again = button("", lambda: (window.work.ask(self.ids, True), self.accept())); small = QCheckBox("ルビ表示"); small.setChecked(window.places.get("small", True)); small.toggled.connect(window.set_small)
-        box.addLayout(row(button("追加", self.add), self.off, self.again)); box.addWidget(small); self.fill()
+        box.addLayout(row(button("追加", self.add), self.off, self.again, button("閉じる", self.accept))); box.addWidget(small); self.fill()
     def fill(self):
         P = self.w.paper; self.list.clear(); here, everywhere = P.store.words(); self.ids = due(P)
         for a, n in zip(here + everywhere, keep.spread(here + everywhere, P.doc["sentences"], P.store.lang)):
@@ -239,7 +307,7 @@ class Names(QDialog):
     def __init__(self, window, first=None):
         super().__init__(window); self.w = window; self.setWindowTitle("人名"); self.setMinimumSize(460, 480); box = QVBoxLayout(self); P = window.paper; self.count, self.asked = collections.Counter(), {}
         self.tabs = QTabBar(); self.tabs.setExpanding(False); self.tabs.setDrawBase(False); [self.tabs.addTab(t) for t in ("一覧", "候補", "すべての論文")]
-        self.table = QTableWidget(0, 3); self.table.setHorizontalHeaderLabels(["原語", "カナ", "文"]); self.table.verticalHeader().hide(); h = self.table.horizontalHeader(); h.setSectionResizeMode(QHeaderView.Stretch); h.setSectionResizeMode(2, QHeaderView.Fixed); self.table.setColumnWidth(2, 64)
+        self.table = QTableWidget(0, 3); self.table.setAccessibleName("人名"); self.table.setHorizontalHeaderLabels(["原語", "カナ", "文"]); self.table.verticalHeader().hide(); h = self.table.horizontalHeader(); h.setSectionResizeMode(QHeaderView.Stretch); h.setSectionResizeMode(2, QHeaderView.Fixed); self.table.setColumnWidth(2, 64)
         self.by = None; h.setSectionsClickable(True); h.sectionClicked.connect(self.sort)  # by: the column it is put in order by, and whether from the end; None: what is open first, then the most frequent
         self.table.setSelectionBehavior(QAbstractItemView.SelectRows); self.table.setSelectionMode(QAbstractItemView.SingleSelection); self.other = QLabel(); self.other.setWordWrap(True); self.other.linkActivated.connect(self.take)
         self.yes, self.no, self.more, self.gone, self.scope = button("採用", lambda: self.judge(True)), button("不採用", lambda: self.judge(False)), button("追加", self.add), button("削除", self.remove), scope(); self.scope.activated.connect(self.move_)

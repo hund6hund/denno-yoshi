@@ -1,6 +1,7 @@
 """Corrections to what extract.py read, for fix.py. They go to edits.json next to doc.json; the PDF is never changed."""
-import json, os
-import disk, extract
+import json, os, pickle
+import pymupdf
+import disk, extract, missing
 from reread import BLANK, letters
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -28,7 +29,12 @@ class Paper:
 
     def change(self, q):
         """One correction, kept at once; the paper is read again by rebuild(). Every place is given as: sentence, and how many letters into it."""
+        with disk.alone(self.file): self.change_(q)
+    def change_(self, q):
         edits, op, S = self.edits(), q["op"], {s["id"]: s for s in self.doc["sentences"]}
+        def upright(i, op, **more):
+            """A place in upright Japanese: there are no letters with places of their own, but every sentence knows where it begins and how it was read at first"""
+            s = S[i]; return dict(op=op, **s["anchor"], text=next((e["text"] for e in edits if e["op"] == "letters" and all(e.get(k) == v for k, v in s["anchor"].items())), s["text"]), **more)
         def at(r):
             c = solid(S[r["id"]], int(r["a"]), 1)
             if int(r["a"]) < 0 or not c: raise ValueError("at")
@@ -42,6 +48,11 @@ class Paper:
                 for i, old in e.get("was", []): left.insert(i, old)
             return self.save(left)
         if op in ("sjoin", "pjoin", "ssplit", "psplit", "ok"): new = [dict(op=o, **at(q["at"])) for o in ([op] if not q.get("both") else ["pjoin", op])]
+        elif self.doc.get("upright") and op in ("letters", "delete", "kind"):
+            if op == "kind" and q["kind"] != "excluded": raise ValueError("kind")
+            t = " ".join(q["text"].split()) if op == "letters" else ""
+            if op == "letters" and (not t or len(t) > 20000): raise ValueError("letters")
+            new = [upright(q["id"], op, new=t)] if op == "letters" else [upright(i, "delete") for i in ([q["id"]] if op == "delete" else [r["id"] for r in q["segs"]])]
         elif op == "kind":
             if q["kind"] not in extract.KINDS: raise ValueError("kind")
             rows = {}
@@ -62,12 +73,23 @@ class Paper:
             if not t or len(t) > 20000: raise ValueError("letters")
             new = letters(S[q["id"]], t)
             if not new: raise ValueError("letters")
+        elif op == "delete": new = [dict(op=op, **extract.anchor(solid(S[q["id"]], 0, 1)[0]), text=S[q["id"]]["text"])]
+        elif op == "lines": new = [dict(op=op, pages=q["pages"])]
         else: raise ValueError(op)
         for e in new[1:]: e["both"] = True
         key = lambda e: (e["op"][:1] if e["op"] in ("sjoin", "ssplit", "pjoin", "psplit") else e["op"], e.get("page"), e.get("x"), e.get("y"), e.get("old"))
         keys = {key(e) for e in new}; was = [(i, e) for i, e in enumerate(edits) if key(e) in keys]
+        if op == "lines": was, keys = [], set()  # those of other pages stay
         if was: new[0]["was"] = was
         self.save([e for e in edits if key(e) not in keys] + new)
+
+    def missing(self, first):
+        """The lines the PDF lacks, on this page and where print stands without text. -> how many were found"""
+        rows, _, imaged = pickle.loads(extract.known_parts(self.folder, self.doc["sha256"])["rows"]); missing.add(rows, self.edits())
+        if not imaged: return 0
+        with pymupdf.open(self.pdf) as doc: found = missing.find(doc, rows, self.doc["language"], first)
+        if found: self.change(dict(op="lines", pages=found))
+        return sum(map(len, found.values()))
 
     def lines(self, ids):
         """The printed lines these sentences stand on, each as a whole: what "row" would leave out."""

@@ -37,9 +37,9 @@ class Uses(QDialog):
     def __init__(self, window):
         super().__init__(window); self.w = window; self.setWindowTitle("用例検索"); self.resize(900, 620); box = QVBoxLayout(self); self.word, self.own, self.only, self.rows, self.first, self.shown = "", set(), None, [], None, 0
         self.texts, self.papers, self.found, self.unfolded, self.waiting = {}, {}, {}, set(), []; self.step = QTimer(self, interval=0, timeout=self.next)  # texts: {paper: (stamp, sentences, language, who, title)}; papers: those whose sentences are set out
-        self.line = QLineEdit(); self.line.setPlaceholderText("原語"); self.line.returnPressed.connect(lambda: self.ask(self.line.text())); self.forms = QLabel(); self.forms.setWordWrap(True); self.forms.linkActivated.connect(self.narrow)
+        self.line = QLineEdit(); self.line.setPlaceholderText("原語"); self.line.setAccessibleName("原語"); self.line.returnPressed.connect(lambda: self.ask(self.line.text())); self.forms = QLabel(); self.forms.setWordWrap(True); self.forms.linkActivated.connect(self.narrow)
         self.scope = QComboBox(); self.scope.addItems(["この論文", "すべての論文"]); self.scope.setAccessibleName("範囲"); self.scope.setCurrentIndex(int(bool(window.places.get("uses_all")))); self.scope.activated.connect(self.widen)
-        self.list = QTextBrowser(); self.list.setOpenLinks(False); self.list.anchorClicked.connect(lambda u: self.follow(u.toString())); f = self.list.font(); f.setFamilies(["Palatino Linotype", "Noto Serif JP", "Yu Mincho"]); f.setPointSize(11); self.list.setFont(f)
+        self.list = QTextBrowser(); self.list.setAccessibleName("用例"); self.list.setOpenLinks(False); self.list.anchorClicked.connect(lambda u: self.follow(u.toString())); f = self.list.font(); f.setFamilies(["Palatino Linotype", "Noto Serif JP", "Yu Mincho"]); f.setPointSize(11); self.list.setFont(f)
         top = QHBoxLayout(); top.addWidget(self.line, 1); top.addWidget(self.scope); box.addLayout(top); box.addWidget(self.forms); box.addWidget(self.list)
     wide = property(lambda self: self.scope.currentIndex() == 1)
     def ask(self, word):

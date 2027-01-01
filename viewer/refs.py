@@ -108,8 +108,8 @@ class Refs:
                 if len(R) == 1 and self.key_of(R[0]) == key and len(p := refer.cited(R[0])) == 1 and p[0].isdigit(): out += [(int(p[0]), q[1:-1]) for q in re.findall(r"»[^»«]{25,}«|“[^“”]{25,}”|„[^„“”]{25,}[“”]", s["text"])]
         return out
     def ref_menu(self, m, v, pos, s):
-        """The reference under the mouse; or the only one in the note, or in the note whose number is under the mouse"""
-        P = self.paper; r = v.ref(pos)[0]; n = P.by.get(v.spot(pos)); n = n if n and n["kind"] == "note" else s
+        """pos: None if a key opened the menu. The reference under the mouse; or the only one in the note, or in the note whose number is under the mouse"""
+        P = self.paper; r = v.ref(pos)[0] if pos else None; n = P.by.get(v.spot(pos)) if pos else None; n = n if n and n["kind"] == "note" else s
         if not r and n and n["kind"] == "note": R = [r for x in P.notes[n["par"]] for _, _, r in P.refs().get(x["id"], [])]; r = R[0] if len(R) == 1 else None
         if not r or not r.found: return
         k = self.key_of(r)

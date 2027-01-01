@@ -69,7 +69,7 @@ def parts(P):
 class Index(QDockWidget):
     def __init__(self, window):
         super().__init__("検索", window); self.w, self.of, self.q, self.texts = window, Entry(""), None, None; self.open, self.unfolded, self.lists = None, set(), {}
-        self.list = QTextBrowser(); self.list.setOpenLinks(False); self.list.anchorClicked.connect(lambda u: self.follow(u.toString())); self.list.highlighted.connect(lambda u: self.tell(u.toString())); f = self.list.font(); f.setFamilies(["Palatino Linotype", "Noto Serif JP", "Yu Mincho"]); f.setPointSize(11); self.list.setFont(f); self.list.setMinimumWidth(300); self.setWidget(self.list)
+        self.list = QTextBrowser(); self.list.setAccessibleName("検索結果"); self.list.setOpenLinks(False); self.list.anchorClicked.connect(lambda u: self.follow(u.toString())); self.list.highlighted.connect(lambda u: self.tell(u.toString())); f = self.list.font(); f.setFamilies(["Palatino Linotype", "Noto Serif JP", "Yu Mincho"]); f.setPointSize(11); self.list.setFont(f); self.list.setMinimumWidth(300); self.setWidget(self.list)
         self.soon = QTimer(self, singleShot=True, interval=400, timeout=lambda: self.ask(self.w.find.text()))
     def enter(self):
         """Enter: the index. Once more: from place to place"""

@@ -8,7 +8,25 @@ SURE = r"sei|seien|habe|könne|müsse|solle|dürfe|wolle|wisse|werde"
 MORE = (r"gebe|lasse|bleibe|komme|gehe|stehe|führe|mache|liege|bestehe|finde|sehe|nehme|heiße|bedeute|bedürfe|gelte|erscheine|scheine|halte|bilde|bringe|handele|handle|verfüge|entspreche|spreche|beruhe|ergebe|folge|gehöre|"
         r"erfordere|verlange|verliere|gewinne|erhalte|entstehe|verstehe|setze|stelle|zeige|diene|fehle|treffe|trage|trete|falle|schaffe|beziehe|beginne|enthalte|ermögliche|erlaube|biete|wirke|lebe|denke|glaube|kenne|leiste|"
         r"brauche|sage|erkläre|begründe|beschreibe|erfülle|erreiche|erzeuge|existiere|impliziere|repräsentiere|vertrete|verkenne|übersehe|unterliege|verfalle|verfehle|markiere|erwachse|zerstöre|ziehe|zwinge|besitze|bezeichne|unterscheide|verbinde|übernehme|verweise|vollziehe|widerspreche")
-KI = re.compile(rf"\b(?:{SURE}|{MORE})\b")
+SEEN = (r"akzeptiere|antworte|arbeite|beeinflusse|beeinträchtige|befinde|begebe|begegne|begnüge|begreife|behaupte|behüte|beinhalte|bejahe|bekomme|bemerke|benutze|benötige|berge|beschwöre|beschäftige|bestimme|"
+        r"bestätige|betone|betrachte|betreibe|beuge|bewahre|bewege|beweise|bezahle|bezeuge|binde|breche|deute|drücke|dulde|durchdringe|durchlaufe|durchziehe|empfehle|entbehre|entfalte|enthülle|entlasse|entnehme|"
+        r"entscheide|entspringe|entwerfe|entziehe|erfasse|erfolge|erhebe|erlebe|erstrecke|ertrage|erweise|erwähne|eröffne|fasse|fokussiere|formuliere|forsche|frage|fruchte|fungiere|füge|fühle|garantiere|gebrauche|"
+        r"gefährde|gelange|genüge|gerate|geriere|geschehe|gewährleiste|greife|gründe|hege|helfe|herrsche|hinterlasse|hänge|ignoriere|integriere|koinzidiere|konstituiere|korrespondiere|korrigiere|lege|lehre|leite|"
+        r"lerne|lese|löse|messe|missverstehe|mißverstehe|neige|nenne|passe|produziere|projiziere|prüfe|realisiere|reduziere|reflektiere|reformuliere|regiere|rekonstruiere|reproduziere|respektiere|resultiere|rette|"
+        r"rücke|schlage|schließe|schneide|schreibe|schreite|spiele|stecke|sterbe|stoße|strukturiere|stütze|suche|supponiere|säkularisiere|teile|transzendiere|treibe|umfasse|untergrabe|unterstelle|untersuche|"
+        r"unterwerfe|verabsolutiere|veranlasse|verantworte|verberge|verdanke|verdiene|verdränge|vereine|verfahre|verfasse|verfolge|vergehe|vergesse|vergleiche|verhalte|verlasse|verleihe|vermeide|vermische|vermute|"
+        r"verneine|vernichte|verschaffe|verschwinde|verselbständige|versetze|verstecke|verstelle|versuche|verwalte|verwende|verwerfe|verzichte|wachse|wage|wende|werfe|widerstreite|wähle|wünsche|zehre|zeichne|"
+        r"zerbreche|zerreiße|zähle|öffne|übergehe|überlasse|überlebe|überschreite|übersetze|übertrage|überwiege|überwinde|überzeuge")  # verbs that stand in the Konjunktiv I in the German papers of the library (54 papers, 31000 sentences, parsed 2026-12-28), and strong verbs of the same kind
+TOLDBY = (r"ahne|argumentiere|beachte|beantworte|beauftrage|bedauere|bedenke|befehle|befürchte|befürworte|begrüße|behandele|behandle|beharre|bekenne|beklage|belehre|beobachte|berichte|berufe|berücksichtige|beschließe|"
+          r"bestreite|beteuere|bezweifele|definiere|dringe|dränge|entdecke|entgegne|entschließe|erachte|erfahre|ergreife|ergänze|erinnere|erkenne|erteile|erwarte|erwidere|erwäge|erzähle|fordere|gestalte|gestatte|"
+          r"gestehe|hoffe|höre|insistiere|interpretiere|klage|konstatiere|kritisiere|leugne|lobe|mahne|melde|plädiere|postuliere|propagiere|rechne|rechtfertige|rufe|rühme|schicke|schildere|streite|unterrichte|urteile|"
+          r"verbessere|verbiete|vernehme|verpflichte|verrate|verschweige|versichere|verspreche|verteidige|vertraue|warne|weigere|widerlege|zweifele|überlege|überrasche")  # verbs of reporting and arguing that those papers happen not to show; gaps found by comparing with "Das kleine Wörterbuch der Redeeinleiter" (IDS, owid.de/plus/redeeinleiter)
+STORY = (r"bedinge|bedrücke|begleite|begütige|behalte|bekreuzige|benachrichtige|besinne|besorge|bestrebe|bete|brumme|brülle|deklamiere|diktiere|donnere|drohe|durchfahre|dünke|echoe|entschuldige|entsinne|erbiete|"
+         r"ermesse|ermuntere|errate|ersuche|ertöne|examiniere|fahre|fange|fauche|flehe|flüstere|fürchte|gelle|gewahre|grinse|grolle|grunze|grüße|hauche|hebe|heule|hole|höhne|jage|jammere|jauchze|kichere|klinge|kläre|"
+         r"kolportiere|kommandiere|kreische|lache|lehne|lächele|lüge|merke|murmele|platze|poltere|prophezeie|rate|raune|reize|rempele|rotiere|schalte|schelte|scherze|schimpfe|schluchze|schmeichele|schnarre|schnaube|"
+         r"schreie|schwöre|sehne|seufze|singe|sorge|spotte|spöttele|stammele|stottere|stöhne|träume|täusche|unterbreche|verdenke|verlaute|vermahne|vermeine|verwundere|wette|wimmere|wittere|wundere|wähne|zittere|"
+         r"überrede")  # the other verbs of that dictionary, for stories and newspapers
+KI = re.compile(rf"\b(?:{SURE}|{MORE}|{SEEN}|{TOLDBY}|{STORY})\b")
 QUOTED = re.compile(r"»[^«]*«|„[^“”\"]*[“”\"]|“[^”]*”|\([^()]*\)|\[[^\]]*\]")
 SUB = re.compile(r"^(?:und |oder |aber |sondern |denn |doch )?(?:daß|dass|ob|weil|wenn|als|da(?= \w+ \w)|damit(?! (?:ist|sind|wird|werden|hat|haben|sei|seien|habe|werde|könne|kann|wäre|soll|muß|muss|ändert|stellt|entsteht)\b)|obwohl|obgleich|während|indem|nachdem|bevor|ehe|bis|sofern|soweit|soviel|insofern(?! (?:ist|sind|wird|sei|seien|habe|werde|könne|müsse|hat|kann|gebe)\b)|falls|sobald|solange|wie|wo|wobei|wodurch|womit|wonach|worin|woran|worauf|wozu|warum|weshalb|inwiefern|inwieweit|"
                  r"(?:\w+ )?(?:dessen|deren|denen|welche[rsnm]?|wer|wen|wem|was))\b", re.I)
@@ -17,7 +35,7 @@ IND = re.compile(r"\b(?:ist|sind|war|waren|hat|haben|hatte|hatten|wird|werden|wu
                  r"\w{2,}(?:iert|ierte|ierten|tet|chte|gte|nte|lte|rte)|(?!(?:nicht|selbst|jetzt|erst|zuerst|zunächst|oft|fast|seit|statt|damit|somit|insgesamt|überhaupt|sonst|längst|höchst|meist|sofort|dort|bereit|bestimmt|erneut|direkt|konkret|abstrakt|gut|weit|zeit|bekannt|mit|samt|halt|echt|recht|leicht|schlecht|strikt|exakt|absolut|explizit|implizit|adäquat|privat|spät|rot|tot|laut|nächst|äußerst|möglichst|zuletzt|anerkannt|dargestellt|(?:ge|be|ver|er|ent|zer|\w+ge)\w+t)\b)[a-zäöüß]{3,}t)\b")
 IND2 = re.compile(r"\b(?:be(?:hauptet|tont|steht|merkt|deutet|zeichnet|schreibt|greift|ginnt|zieht|ruht|tritt|gründet|stimmt)|ver(?:steht|tritt|weist|langt|wirft|sucht|bindet|kennt)|er(?:klärt|kennt|scheint|gibt|innert|wähnt|läutert)|ent(?:spricht|steht|hält|wickelt)|geht|gibt|gilt|genügt|gehört)\b")
 OWN = re.compile(r"\b(?:hin|dar|an|ge|er|be|vor|ein|zu|her|fest|klar|ver)?(?:ge)?(?:wiesen|nannt|wähnt|merkt|sagt|dankt|innert|tont|stellt|legt|hoben|führt|geben|gangen|setzt|zeichnet|fügt|schickt|halten|gestanden|deutet|griffen|stattet|laubt|räumt|zogen|lassen|geschlagen|empfohlen|zitiert|skizziert|notiert|resümiert|rekapituliert)\b\s*[.:;,–—!]?\s*$|\b(?:hingewiesen|verwiesen|genannt|erwähnt|benannt|bemerkt|angemerkt|gesagt|gedankt|erinnert|betont|festgehalten|hervorgehoben|angeführt|zitiert|vorausgeschickt|hinzugefügt|dahingestellt|empfohlen|zugestanden|eingeräumt|gestattet|erlaubt|gezeigt|dargestellt|dargelegt)\b")
-WISH = re.compile(r"\b(?:man (?:sehe|vergleiche|nehme|beachte|denke|bedenke|stelle|lese|setze|sage|halte|verstehe|komme|führe|frage)\b|(?:sehe|vergleiche|nehme|denke|stelle|lese|setze) man\b|es sei denn|^(?:und |oder )?sei(?:en)? es\b|wie (?:dem|immer)\b[^,]{0,20}\bsei|Gott sei|sei'?s\b|als (?:sei|habe|könne|werde|ob)\b)", re.I)
+WISH = re.compile(r"\b(?:man (?:sehe|füge|versuche|vergleiche|nehme|beachte|denke|bedenke|stelle|lese|setze|sage|halte|verstehe|komme|führe|frage)\b|(?:sehe|vergleiche|nehme|denke|stelle|lese|setze) man\b|es sei denn|^(?:und |oder )?sei(?:en)? es\b|wie (?:dem|immer)\b[^,]{0,20}\bsei|Gott sei|sei'?s\b|als (?:sei|habe|könne|werde|ob)\b)", re.I)
 
 TOLD = re.compile(r"(?:behaupte|\b(?:be|unter|ge|aus)?sag|mein[te]|glaub|beton|erklär|schreib|lehr|bemerk|beteuer|denk|vermut|vorwirf|hinweis|zeig|Behauptung|Hinweis|These|Formel|Auffassung|Ansicht|Vorwurf|Meinung|Annahme|Idee|Vorstellung|Kritik|Einwand|Argument|Urteil|Missverständnis|Mißverständnis)\w*(?: \w+){0,5}$")
 
@@ -34,8 +52,8 @@ def verb(text):
         if re.match(r"(?:so|wie) (?:\w+ )?[A-ZÄÖÜ]|so (?:meint|sagt|schreibt|heißt|argumentiert|behauptet|betont|glaubt)\b", c) and len(c.split()) < 8 and not KI.search(c): continue  # ", so Habermas,"
         before, last = last, c
         if SUB.match(c) or after is None and REL.match(c): after = None; continue
-        m = next((m for m in KI.finditer(c) if not (m[0] not in ("sei", "seien", "könne", "müsse", "solle", "dürfe", "wolle", "wisse") and re.search(r"\b(?:ich|meine[rsnm]?)\b", c, re.I))), None)
-        if not m and KI.search(c) and c.split()[0].lower() == "ich": return None
+        m = next((m for m in KI.finditer(c) if not (m[0] not in ("sei", "seien", "könne", "müsse", "solle", "dürfe", "wolle", "wisse") and re.search(r"\b(?:[ij]ch|meine[rsnm]?)\b", c, re.I))), None)
+        if not m and KI.search(c) and c.split()[0].lower() in ("ich", "jch"): return None
         i = min((x.start() for x in (next((x for x in IND.finditer(c) if not (m and re.search(r"ten?$", x[0]) and x[0] not in ("hatte", "hatten", "könnte", "könnten", "müßte", "müsste", "dürfte", "sollte", "konnte", "konnten", "wollte", "musste", "mußte"))), None), IND2.search(c)) if x), default=None)  # "erzeugte Rationalität werde"
         if m and (i is None or m.start() < i):
             if TOLD.search(before): return None  # "Adorno behauptet, Widerlegung sei ...": who says it stands there
@@ -47,8 +65,20 @@ def verb(text):
         after = None
     return None
 
+# The Konjunktiv II, where its form alone tells it: the auxiliaries and modals, and the strong verbs that differ from their preterite (after "Liste starker Verben", de.wikipedia). Not "sollte", "wollte", "machte", "gingen", which may be plain past; not "möchte", an everyday verb of its own.
+_PRE = r"(?:(?:ab|an|auf|aus|bei|dar|durch|ein|fest|fort|her|hin|hinaus|hinzu|hervor|mit|nach|statt|teil|über|um|unter|vor|voraus|weg|wieder|zu|zurück|zusammen|wider)?(?:be|ver|ent|er|zer|ge|miss|miß)?)"
+_BOTH = (r"gäb|käm|nähm|läg|säß|säh|spräch|bräch|träf|trät|lör|zög|stünd|fänd|gält|hälf|hülf|stürb|würf|schlüg|trüg|wüchs|schlöss|schlöß|flöss|flöß|göss|göß|nöss|nöß|böt|schöss|schöß|flög|bög|lög|frör|läs|bät|schäh|gäß|schwänd|"
+         r"gänn|gönn|wänn|wönn|schüf|höb|lüd|grüb|brächt|dächt")  # -e and -en
+_ONE = r"blieb|ging|hielt|ließ|fiel|hieß|schrieb|schien|rief|hing|lief|wies|stieg|litt|stritt|schwieg|riet|fing|glich|wich|riss|zwäng|spräng|trög"  # only -e: "blieben" is also the past
+SECOND = re.compile(rf"\b(?:(?:wäre|hätte|würde|könnte|müsste|müßte|dürfte|bräuchte|wüsste|wüßte)n?|täte|(?:be|ver|ge|ent)ständen?|(?:ge|miss|miß)längen?|{_PRE}(?:(?:{_BOTH})en?|(?:{_ONE})e))\b")
+NOT2 = re.compile(r"(?:be)?trügen|betrüge|bewiesen?|verwiese?n|gewiesen?|wiese|geläs|gebäten|gespräche|(?:ein)?flößen|gönnen?|gewiche|verbliche")  # other words of the same letters: "trügen" is also "to deceive"
+def second(text):
+    """The forms of the Konjunktiv II in a German sentence, in main and dependent clauses alike"""
+    t = re.sub(r"^[^\w]*(?:Würde(?= (?:ich|er|sie|es|man|wir|der|die|das|dies\w*|sich|nicht|mit|ein\w*|[A-ZÄÖÜ])\b)|(?!Würde)[A-ZÄÖÜ]\w+)", lambda m: m[0].lower(), text)
+    return list(dict.fromkeys(m[0] for m in SECOND.finditer(t) if not NOT2.fullmatch(m[0])))
+
 SAID = re.compile(r"と(?:いう|いった)(?=[。」）（]|の(?:だ|である|が|は)|こと(?:だ|である|になる)|わけ|$)|と(?:も|は)?(?:され|みなされ|見なされ|言われ|いわれ)(?:る|た|て|、)|とのこと|そうだ[。、]|らしい|だという|(?:に(?:よれ|言わせれ|いわせれ|従え)ば|によると|曰く|いわく|の(?:見解|考え|主張|説|理解|見方|解釈|議論|立場)(?:では|によ|に従|から))|"
-                  r"と(?:、)?(?:[^、。「」]{0,12}は)?(?:述べ|主張|論じ|考え|見な|みな|説[いか明]|指摘|語[りるっ]|記[しす]|書[いくか]|批判|強調|断[言じ]|捉え|とらえ|理解|言[いうっえ]|いう(?:主張|見解|考え|説|指摘|批判|議論|立場|見方|理解|認識|解釈)|結論|反論|異議|応じ|答え|付け加え|評[すし]|解[すし]|信じ|呼[びぶん])|(?:た|る|だ|べき|[なしたよ]い)とし、")  # not "前提とし、", "向けようとし、"
+                  r"と(?:、)?(?:[^、。「」]{0,12}は)?(?:述べ|主張|論じ|考え|見な|みな|説[いか明]|指摘|語[りるっ]|記[しす]|書[いくか]|批判|強調|断[言じ]|捉え|とらえ|理解|言[いうっえ]|いう(?:主張|見解|考え|説|指摘|批判|議論|立場|見方|理解|認識|解釈)|結論|反論|異議|応じ|答え|付け加え|評[すし]|解[すし]|信じ|呼(?:び|ん(?!だ(?:もの|ところ|[一-龥ァ-ヶ「『]))|ぶ(?!もの|ところ|[一-龥ァ-ヶ「『])))|(?:た|る|だ|べき|[なしたよ]い)とし、")  # not "前提とし、", "向けようとし、"
 
 def says(ja): return bool(SAID.search(ja))
 

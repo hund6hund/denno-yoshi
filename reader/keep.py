@@ -58,6 +58,8 @@ def parts(draft, pat):
     slots, lost, refs = draft.get("slots", {}), draft.get("lost", []), draft.get("refs", [])
     kept = {n for n, w in slots.items() if n not in refs and find(w, pat)}
     out, at, s = [], 0, draft.get("marked", draft["ja"])
+    stray = {m[1] for m in MARK.finditer(s) if m[1] in kept and len(m[2]) > max(12, len(slots[m[1]]))} if slots else set()  # PLaMo marked half a sentence instead of the word: the Japanese stays as it is, the place of the word is not known
+    kept -= stray; lost = [*lost, *sorted(stray - {*lost})]
     for m in MARK.finditer(s) if slots else ():
         out += [s[at:m.start()], [slots[m[1]], "", "ref"] if m[1] in refs else [slots[m[1]], m[2]] if m[1] in kept else m[2]]; at = m.end()
     out.append(s[at:]); merged = []
@@ -65,8 +67,8 @@ def parts(draft, pat):
         if isinstance(p, str) and merged and isinstance(merged[-1], str): merged[-1] += p
         elif p: merged.append(p)
     source = cite.remark(draft["source"], [slots[n] for n in refs])
-    here = Counter(source[a:b] for a, b in find(source, pat)); here.subtract(Counter(slots[n] for n in kept))
-    return merged, sorted(w for w, n in here.items() if n > 0), [slots[n] for n in lost if n in kept]
+    here = Counter(source[a:b] for a, b in find(source, pat)); here.subtract(Counter(slots[n] for n in kept | stray))
+    return merged, sorted(w for w, n in here.items() if n > 0), [slots[n] for n in lost if n in kept | stray]
 
 TOKEN = re.compile(r"[^\W\d_]+(?:-[^\W\d_]+)*")
 class Index:

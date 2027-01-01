@@ -1,6 +1,6 @@
 ; The installer of 電脳余師. Made by build.py. For the one who runs it only: no administrator is asked.
 ; PLaMo and Surya are not in it: they come from where their makers offer them, and only if they are ticked.
-#define Version "1.02"
+#define Version "1.2"
 #ifndef Build
   #define Build "..\build"
 #endif
@@ -27,7 +27,7 @@ AppMutex=yoshi.reader
 AppName=電脳余師
 AppVersion={#Version}
 AppVerName=電脳余師 {#Version}
-VersionInfoVersion=1.0.2.0
+VersionInfoVersion=1.2.0.0
 PrivilegesRequired=lowest
 DefaultDirName={autopf}\Yoshi
 DisableProgramGroupPage=yes
@@ -75,6 +75,23 @@ Name: "{autodesktop}\電脳余師"; Filename: "{app}\電脳余師.exe"; AppUserM
 [Run]
 Filename: "{app}\README.md"; Description: "READMEを開く"; Flags: postinstall shellexec skipifsilent unchecked
 Filename: "{app}\電脳余師.exe"; Description: "電脳余師を開く"; Flags: postinstall nowait skipifsilent
+[InstallDelete]
+; parts that came along with PyMuPDF up to 1.1.1-dev9 and were not used
+Type: filesandordirs; Name: "{app}\viewer\.venv\Lib\site-packages\onnxruntime*"
+Type: filesandordirs; Name: "{app}\viewer\.venv\Lib\site-packages\networkx*"
+Type: filesandordirs; Name: "{app}\viewer\.venv\Lib\site-packages\tabulate*"
+Type: filesandordirs; Name: "{app}\viewer\.venv\Lib\site-packages\yaml"
+Type: filesandordirs; Name: "{app}\viewer\.venv\Lib\site-packages\_yaml"
+Type: filesandordirs; Name: "{app}\viewer\.venv\Lib\site-packages\pyyaml*"
+Type: filesandordirs; Name: "{app}\viewer\.venv\Lib\site-packages\google"
+Type: filesandordirs; Name: "{app}\viewer\.venv\Lib\site-packages\protobuf*"
+Type: filesandordirs; Name: "{app}\viewer\.venv\Lib\site-packages\flatbuffers*"
+Type: filesandordirs; Name: "{app}\viewer\.venv\Lib\site-packages\psutil*"
+Type: filesandordirs; Name: "{app}\viewer\.venv\Lib\site-packages\packaging*"
+Type: filesandordirs; Name: "{app}\viewer\.venv\Lib\site-packages\pymupdf4llm*"
+Type: filesandordirs; Name: "{app}\viewer\.venv\Lib\site-packages\pymupdf_layout*"
+Type: filesandordirs; Name: "{app}\viewer\.venv\Lib\site-packages\pymupdf\layout"
+Type: files; Name: "{app}\viewer\.venv\Lib\site-packages\PySide6\opengl32sw.dll"
 [UninstallDelete]
 Type: filesandordirs; Name: "{app}\viewer"
 Type: filesandordirs; Name: "{app}\reader"

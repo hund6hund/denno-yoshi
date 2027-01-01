@@ -8,6 +8,7 @@ WHOLE = 80  # up to WHOLE pages a PDF is read as it is; for a longer one the rea
 BUSY = threading.Lock()
 
 class Say(Exception): """A sentence for the reader, shown in Zotero."""
+class Bare(Say): """A scan without letters"""
 
 def _read(path):
     try: return json.load(open(path, encoding="utf-8"))
@@ -88,7 +89,7 @@ def _part(text, total):
 
 def take(data, q, current=None):
     try: return _take(data, q, current)
-    except SystemExit as e: raise Say(str(e))  # extract.py found no letters to read
+    except SystemExit as e: raise Bare(str(e))  # extract.py found no letters to read
 
 def _take(data, q, current):
     """-> {"ask": …} when a part has to be chosen, {"paper": …} if it is the open one (current: its folder), or a review.Paper ready to be opened"""
@@ -119,14 +120,14 @@ def _take(data, q, current):
                     if p == part and same(folder): return dict(paper=os.path.basename(folder))
                     if p == part: return review.Paper(folder) if ready(folder) else review.Paper(cut(book, folder, *part), folder)
             a, b = part or (1, total)
-            if sum(len("".join(book[n].get_text().split())) for n in range(a - 1, b)) < 40 * (b - a + 1): raise Say("このPDFには文字の情報がほとんどないので、まだ対訳にできません。")
+            if sum(len("".join(book[n].get_text().split())) for n in range(a - 1, b)) < 40 * (b - a + 1): raise Bare("このPDFには文字の情報がほとんどないので、まだ対訳にできません。")
             with _new(data, q, **(dict(first=a, last=b) if part else {})) as folder: return review.Paper(cut(book, folder, a, b) if part else pdf, folder)
 
 def main(data):
     """What Zotero sent in, what came of it out: one JSON object each"""
     q = json.loads(sys.stdin.buffer.read()); out = os.fdopen(os.dup(1), "wb"); os.dup2(os.open(os.devnull, os.O_WRONLY), 1)  # MuPDF says things there
     try: p = take(data, q); a = p if isinstance(p, dict) else dict(paper=os.path.basename(p.folder))
-    except Say as e: a = dict(say=str(e))
+    except Say as e: a = dict(say=str(e), **dict(bare=True) if isinstance(e, Bare) else {})
     except Exception as e: a = dict(bad=repr(e))
     out.write(json.dumps(a, ensure_ascii=False).encode()); out.close()
 

@@ -5,14 +5,14 @@
 doc.json is always rebuilt from the PDF plus edits.json (the corrections made by hand).
 IDs are kept from the previous doc.json, so translations and marks stay on the same sentence.
 Nothing is dropped silently: rows that belong to no sentence are listed in "excluded"."""
-import bisect, difflib, functools, gc, hashlib, json, marshal, os, pickle, re, sys, threading, unicodedata
+import bisect, difflib, functools, gc, hashlib, inspect, json, marshal, os, pickle, re, sys, threading, unicodedata
 from collections import Counter
 import pymupdf
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))
 from repair import KEEP_HYPHEN, load_words, repair
-import disk, emphasis, reread
+import disk, emphasis, given, missing, reread, upright_pdf
 
 WORDS = load_words()
 def often(w): return WORDS.get(w.lower(), 0)
@@ -39,7 +39,43 @@ DISTRIBUTOR = re.compile(r"This content downloaded|All use subject to|^\s*\d+\.\
 COVER = re.compile(r"JSTOR is a not-for-profit|Your use of the JSTOR archive")
 BACK = re.compile(r"\s*(Zusammenfassung|Abstract|Summary|R[ée]sum[ée]|Stichworte|Schlagworte|Schlüsselwörter|Keywords|Key words|"
                   r"Autor(in|en|innen)?|Zur Person|About the author)\b", re.I)
-LITERATURE = re.compile(r"\s*(?:\d+\.?\s*)?(Literatur(verzeichnis)?|Bibliogra(ph|f)ie|References|Bibliography|Works cited)\s*:?\s*", re.I)
+# the usual names of a bibliography, with or without a number before them
+_AND = r"\s*(?:,|\s(?:und|and|sowie)\s|\su\.\s|&|/)\s*"
+_KIND = r"(?:(?:im\s+Text|abgekürzt|mehrfach|häufig(?:er)?)\s+)?(?:zitiert|verwendet|benutzt|benützt|angeführt|aufgeführt|angegeben|genannt|erwähnt|herangezogen|verarbeitet|konsultiert|ausgewählt)e[nr]?"
+_WORKS = r"(?:(?:Primär|Sekundär|Fach)?literatur|Schriften|Werke|Quellen|Titel|Arbeiten|Bücher|Texte|Veröffentlichungen|Publikationen)"
+_LIST = r"(?:verzeichnis|nachweise?|angaben|hinweise?|liste|übersicht|auswahl|empfehlungen)"
+_COUNT = r"\s*(?:(?:Anhang|Appendix)(?:\s+[A-Z\d]{1,3})?\s*[:.–—-]\s*)?(?:(?:\d{1,2}(?:\.\d{1,2})*|[IVX]{1,5}|[A-H])[.)]?\s+|\d{1,2}\.)?"
+_TAIL = r"(?:\s*\((?:in )?(?:Auswahl|selection|selected)\)|\s+in Auswahl|\s+zu[mr]?\s+(?:\d+\.\s*)?(?:Kapitel|Teil|Abschnitt)(?:\s+[\dIVX]+)?|\s+(?:for|to)\s+(?:chapter|part)\s+[\dIVX]+)?\s*[:.]?\s*"
+_EN = r"(?:References(?:\s+(?:and\s+works\s+)?cited(?:\s+in\s+the\s+text)?)?|Reference\s+list|Bibliography|Works\s+(?:cited|consulted|referenced|referred\s+to)|Literature\s+cited)"
+_ALSO = r"(?:Abbreviations|(?:(?:Primary|Secondary)\s+)?(?:Sources|Literature)|(?:Suggestions\s+for\s+)?Further\s+readings?|Consulted)"
+LITERATURE = re.compile(_COUNT + r"(?:"
+    rf"(?:{_KIND}\s+)?Literatur|{_KIND}(?:{_AND}(?:{_KIND}|weiterführende))?\s+{_WORKS}|(?:Primär|Sekundär|Auswahl|Forschungs)literatur|Primär-{_AND}Sekundärliteratur"
+    rf"|(?:(?:Quellen|Schriften|Abkürzungs|Siglen|Materialien)-?{_AND})*Literatur-?\s?{_LIST}|(?:Quellen-?{_AND})?Literatur-?{_AND}(?:Quellen|Materialien|Abkürzungs|Siglen)-?\s?{_LIST}?"
+    rf"|(?:Quellen|Texte|Siglen|Abkürzungen)-?{_AND}Literatur|(?:Quellen|Schriften)verzeichnis|Schrifttum(?:s-?\s?(?:verzeichnis|nachweise?|angaben|hinweise?|übersicht))?"
+    rf"|(?:Verzeichnis|Liste)\s+(?:(?:der|von)\s+)?(?:{_KIND}\s+)?{_WORKS}(?:{_AND}(?:der\s+)?(?:{_KIND}\s+)?{_WORKS})?"
+    r"|(?:(?:Ausgewählte|Kleine|Kurze|Kommentierte)\s+|(?:Auswahl|Gesamt|Kurz|Spezial)-?)?Bibliogra(?:ph|f)ie|Bibliogra(?:ph|f)ische[rs]?\s+(?:Angaben|Nachweise?|Verzeichnis|Anhang)"
+    r"|List\s+of\s+(?:References|Works\s+cited|Sources|Literature)|Cited\s+(?:References|Literature|Works)|Bibliographic(?:al)?\s+references"
+    rf"|(?:(?:Select|Selected|Selective|General|Additional|Chapter|Short|Brief|Annotated|Working|Cited|{_ALSO}{_AND})\s*)?{_EN}(?:{_AND}(?:{_EN}|{_ALSO}))?"
+    r"|Bibliography\s+of\s+(?:works\s+cited|(?:primary|secondary)\s+(?:sources|literature))|(?:Sources|Books(?:\s+and\s+articles)?|Texts|Publications)\s+(?:cited|consulted)|Literature\s+list"
+    r")" + _TAIL, re.I)
+# may as well be the name of a chapter, or stand over sentences about books: only where books follow
+MAYBE = re.compile(_COUNT + r"(?:"
+    r"Quellen(?:angaben|nachweise?)?|Schriften|Werke|Werkausgaben|Nachweise|Referenzen|(?:Online|Internet)-?quellen|(?:Un)?gedruckte\s+Quellen|Archivalien"
+    r"|(?:weitere|weiterführende|grundlegende|allgemeine|einführende|ergänzende|vertiefende|empfohlene|neuere|ältere|wichtige|sonstige)\s+(?:Literatur(?:hinweise|angaben)?|Schriften|Werke|Lektüre|Titel|Quellen)"
+    r"|Bibliogra(?:ph|f)ische\s+(?:Hinweise|Notiz|Anmerkungen?)|(?:Lektüre|Lese)-?(?:hinweise|empfehlungen|liste)|Zum\s+Weiterlesen"
+    r"|(?:(?:Primary|Secondary|Printed|Archival|Unpublished|Published|Online)\s+)?(?:Sources|Literature)|Primary\s+and\s+secondary\s+(?:sources|literature)|Sources\s+and\s+literature|References?\s+and\s+notes|Citations|Books\s+and\s+articles|Reference"
+    r"|(?:(?:Suggested|Suggestions\s+for|Recommended|Recommendations\s+for|Further|Selected|Select|Additional|Guide\s+to)\s+){1,2}readings?(?:\s+list)?|Reading\s+list|Bibliographies"
+    r"|(?:A\s+)?(?:Bibliographic(?:al)?\s+notes?|Note\s+on\s+(?:the\s+)?sources)"
+    r")" + _TAIL, re.I)
+NAMES = ("literatur", "literaturverzeichnis", "literaturhinweise", "literaturangaben", "quellenverzeichnis", "schriftenverzeichnis", "quellenundliteraturverzeichnis", "bibliographie", "bibliografie", "bibliography",
+         "references", "workscited", "literaturecited", "referencescited",
+         "zitierteliteratur", "verwendeteliteratur", "benutzteliteratur", "weiterführendeliteratur", "literaturliste", "literaturnachweise", "auswahlbibliographie", "schrifttumsverzeichnis", "primärliteratur", "sekundärliteratur",
+         "selectedbibliography", "selectbibliography", "listofreferences", "referencelist", "worksconsulted", "furtherreading", "suggestedreading", "primarysources", "secondarysources")  # for misread ones: "Literaturverzeichnls"
+ABSTRACT = re.compile(r"(?:Zusammenfassung|Abstract|Summary|R[ée]sum[ée])\s*[:.–—-]", re.I)  # with its text on the same line
+YEAR = re.compile(r"(?<![\d-])(?:1[5-9]|20)\d\d[a-z]?(?!\d)")
+_NAME = r"[A-ZÄÖÜÉ][^\W\d_]*(?:['’-][^\W\d_]+)*"
+# how a line begins that names a book: "Etzioni, Amitai", "J. Habermas,", "— (1973)", "[12] Luhmann, N."
+ENTRY = re.compile(rf"(?:\[?\d{{1,3}}[.\])]?\s+)?(?:[—–_-]+\s*[(:,.\d]|(?:(?:[Vv]on|[Vv]an|[Dd]e[rnlu]?|[Dd]i|[Ll][ae]|zu)\s+){{0,2}}{_NAME}(?:\s{_NAME})?,\s+(?:[A-ZÄÖÜÉ]\.|{_NAME})|(?:[A-ZÄÖÜ]\.[\s-]?){{1,3}}{_NAME}(?:[,:]|\s\()|{_NAME}(?:\s{_NAME}){{0,2}}\s\((?:1[5-9]|20)\d\d)")
 
 
 # ---------- 1. rows of characters ----------
@@ -132,6 +168,51 @@ def read_rows(page, pno, dropped=None):
 
 def median(v): v = sorted(v); return v[len(v) // 2]
 
+def tidy(pages, sizes, dropped):
+    """Specks of a scan that would pass for text: at the edge of the sheet, thin as a hair, or read at the far end of a line. sizes: {page: (width, height)}"""
+    def out(r, chars, why):
+        dropped.append(dict(page=r["page"], x=round(chars[0][1], 1), y=round(r["y"], 1), text="".join(c[0] for c in chars).strip(), why=why))
+    for p, rows in pages.items():
+        for r in rows:
+            k = 0
+            while k < len(r["chars"]):  # whole words are not raised: the line lies askew
+                n = k
+                while n < len(r["chars"]) and r["chars"][n][3] is True: n += 1
+                if sum(c[0].isalpha() for c in r["chars"][k:n]) > 2:
+                    for c in r["chars"][k:n]: c[3] = False
+                k = max(n, k + 1)
+            cs = r["chars"]; cut = next((k for k in range(1, len(cs)) if cs[k][1] < cs[k - 1][1] - 100), 0)  # "| Nur der menschliche Geist": the stroke stands at the right edge
+            if cut and not any(c[0].isalnum() for c in cs[:cut]):
+                out(r, cs[:cut], "行の端の汚れ"); r["chars"] = cs[cut:]
+                while r["chars"][0][0] == " ": r["chars"].pop(0)
+                r["x0"], r["x1"], r["text"] = r["chars"][0][1], r["chars"][-1][2], "".join(c[0] for c in r["chars"])
+        long = [r["x0"] for r in rows if len(r["text"]) > 40]; left = median(long) if long else 0; w, h = sizes[p]
+        def speck(r):
+            if r["x1"] - r["x0"] < 1.5 and len(r["text"]) < 3: return True
+            edge = r["x0"] < min(3, left - 8) or r["x1"] > w - 1 and r["x0"] > w - 40 or r["y0"] < 1 or r["y1"] > h - 1
+            return edge and long and not re.search(r"\d{2}", r["text"]) and not any(often(t) > 2 for t in re.findall(r"[^\W\d_]{3,}", r["text"]))
+        for r in [r for r in rows if speck(r)]: rows.remove(r); out(r, r["chars"], "紙面の端の汚れ")
+
+def lean(rows):
+    """By how much the left edge of the lines moves per point downwards, on a page that lies askew: the slope at which most lines share an edge."""
+    rows = [r for r in rows if len(r["text"]) > 25]
+    if len(rows) < 10: return 0
+    def even(k):
+        n = 0
+        for side in "x0", "x1":
+            v = Counter(round((r[side] - k * r["y"]) / 1.5) for r in rows); n += sum((v[a] + v[a + 1]) ** 2 for a in v)
+        return n
+    found = {k: even(k / 2000) for k in range(-60, 61)}; best = max(found, key=lambda k: (found[k], -abs(k)))
+    return best / 2000 if abs(best) / 2000 * (rows[-1]["y"] - rows[0]["y"]) > 2.5 and found[best] > 1.25 * found[0] else 0
+
+def straighten(pages):
+    """x0 and x1 of a page that lies askew as if it lay straight; the letters stay in their places, r["lean"] leads back to them"""
+    for rows in pages.values():
+        if not rows: continue
+        k = lean(rows)
+        mid = rows[len(rows) // 2]["y"]
+        for r in rows: r["lean"] = k * (r["y"] - mid); r["x0"] -= r["lean"]; r["x1"] -= r["lean"]
+
 def rescale(pages, widths):
     """Some scans carry lines that begin in the right place but whose letters are set far too wide, running off
     the page. Such lines stand out by their letter width against their size; squeeze them to the usual margins."""
@@ -213,7 +294,18 @@ def even_out(pages, imaged=False):
 def layout(rows):
     """Left margin, right margin of the lines of running text on a page."""
     full = [r for r in rows if len(r["text"]) > 40] or rows
-    return Counter(round(r["x0"]) for r in full).most_common(1)[0][0], median([r["x1"] for r in full])
+    return margin(full), median([r["x1"] for r in full])
+
+def margin(rows):
+    """Where most lines begin; on a scan the outer of two such places, since a long quotation may have more lines than the text around it."""
+    xs = Counter(round(r["x0"]) for r in rows); top = xs.most_common(1)[0][0]
+    if not any("lean" in r for r in rows): return top
+    near = lambda a: xs[a - 1] + xs[a] + xs[a + 1]
+    def runs(a):  # lines of the text follow each other there; the first lines of a list or of notes stand out one by one
+        at = [abs(r["x0"] - a) < 2.5 and bool(re.match(r"[^\w\s|!.,^'\\/]?(?:\w{2}|[aA\d]\b)", r["text"])) for r in rows]  # not a pencil stroke read as a letter: "I einer"
+        return sum(b and (c or d) for b, c, d in zip(at, [False] + at, at[1:] + [False])) > max(2, .5 * sum(at)) and sum(at) >= max(4, .2 * near(top))
+    out = min((a for a in xs if a < top - 6 and runs(a)), default=None)
+    return top if out is None else max((out, out + 1, out + 2), key=lambda a: xs[a])
 
 def line_step(live):
     """Usual distance between lines of the main text."""
@@ -252,16 +344,18 @@ def margin_specks(pages, dropped):
     for p, rows in pages.items():
         main = [r for r in rows if r["kind"] == "body"]
         if len(main) < 8: continue
-        left, right = layout(main)
+        edges = layout(main)
         for r in main:
+            left, right = (m + r.get("lean", 0) for m in edges)
             for look, out in ((r"^([^\w\s„“»«\"(\[]{1,2}|[1lIij])\s+(?=\S)", lambda m: r["x0"] < left - 5 and abs(r["chars"][m.end()][1] - left) < 3),
                               (r"\s([^\w\s.,;:!?«»„“”\"–—-]{1,2}|[1lIij])$", lambda m: r["chars"][m.start(1)][1] > right + 2),
-                              (r"\s([.,:;!?–—-])$", lambda m: r["chars"][m.start(1)][1] > right + 8)):
+                              (r"\s([.,:;!?–—-]|[A-Z]{1,2})$", lambda m: r["chars"][m.start(1)][1] > right + 8),
+                              (r"\s([.,:;'|\\/·-])$", lambda m: r["chars"][m.start(1)][1] - r["chars"][m.start() - 1][2] > 8)):
                 m = re.search(look, r["text"])
                 if not m or not out(m): continue
                 dropped.append(dict(page=p, x=round(r["chars"][m.start(1)][1], 1), y=round(r["y"], 1), text=m[1], why="行の端の汚れ"))
                 r["chars"] = r["chars"][m.end():] if m.start() == 0 else r["chars"][:m.start()]
-                r["x0"], r["x1"], r["text"] = r["chars"][0][1], r["chars"][-1][2], "".join(c[0] for c in r["chars"])
+                r["x0"], r["x1"], r["text"] = r["chars"][0][1] - r.get("lean", 0), r["chars"][-1][2] - r.get("lean", 0), "".join(c[0] for c in r["chars"])
 
 def figures(live):
     """Tables and drawings: several short lines in a row, many of them signs and single letters."""
@@ -274,12 +368,22 @@ def figures(live):
             t = r["text"].split(); return sum(len(x.strip(".,;:!()")) < 2 for x in t) >= max(1, len(t) * .4)
         for r in rows + [None]:
             if r and r["x1"] - r["x0"] < w * .9 and not CLOSING.match(r["text"]): run.append(r); continue
+            named = next((k for k in range(max(0, rows.index(run[0]) - 1), rows.index(run[0]) + 1) if CAPTION.match(rows[k]["text"])), None) if run else None
+            if named is not None:  # "Schema 1: ..." and a table under it: its name may have a second line
+                end = named + 1
+                while end < len(rows) and end < named + 3 and rows[end]["y"] - rows[end - 1]["y"] < 14: end += 1
+                table = [x for x in run if rows.index(x) >= end]
+                if len(table) >= 5:
+                    for x in rows[named:end]: x["caption"] = True
+                    for x in table: x["figure"] = True
+                    run = []; continue
             # the last line of the paragraph above and a short heading below are not part of it
             while run and not odd(run[0]) and run[0] is not rows[0] and run[0]["y"] - rows[rows.index(run[0]) - 1]["y"] < 13: run.pop(0)
             if len(run) >= 5 and sum(map(odd, run)) >= len(run) * .4:
                 for x in run: x["figure"] = True
             run = []
 
+CAPTION = re.compile(r"(?:Schema|Abb(?:ildung|\.)|Tab(?:elle|\.)|Übersicht|Diagramm|Table|Fig(?:ure|\.))\s*\d+\s*[:.]")
 CLOSING = re.compile(r"(?![^\W\d_]{3})([^\s()]{1,4}?)\s?\)\s*(?=\S)")  # "2) Vgl." - the number may be misread: "*·) Vgl."
 
 def closing_feet(live):
@@ -393,7 +497,14 @@ def note_parts(feet):
     """Endnotes of a book, numbered anew in every chapter under small headings of their own: row["part"] counts the chapters.
     The headings are taken out of the notes. Without such headings, or with one numbering all through, nothing is marked."""
     rows = [r for v in feet.values() for r in v]; usual = median([r["size"] for r in rows for _ in r["text"]])
-    title = lambda r: r["size"] > usual * 1.06 and len(r["text"]) < 160
+    last, notes = 0, set()
+    for before, r in zip([None] + rows, rows):  # "10. T&M, 241." after note 9 is a note, and so are the lines right below it, even if recognition gave them larger letters
+        got = lead_of(r, True)
+        if got and got[0]:
+            if got[0] == last + 1 and last > 1: notes.add(id(r))
+            last = got[0]
+        elif before and id(before) in notes and before["size"] > usual * 1.06 and 0 < r["y"] - before["y"] < r["size"] * 1.6: notes.add(id(r))
+    title = lambda r: r["size"] > usual * 1.06 and len(r["text"]) < 160 and id(r) not in notes
     part, first = -1, {}
     for before, r in zip([None] + rows, rows):
         if title(r):
@@ -531,12 +642,30 @@ LOOKS = str.maketrans("IliJroOQSsBZzqT", "111110005582297")
 GARBLED = re.compile(r"(?<=[^\W_]|[«»”“)])( ?)(?:([?!>*°•^®©%~$\d’‘][\d?!>*°•^®©%~$’‘IlOoSsTBzZqJ]{0,3}))(?=\s|$|[.,;:«»“”])")
 BEFORE_NUMBER = re.compile(r"\b(?:page|chapter|part|volume|section|note|number|und|and|oder|or|von|bis|of|in|to|zu|seit|since|vom|am|um|ab|etwa|about|the|ca|Kapitel|Abschnitt|Teil|Band|Seite|Anmerkung|Fußnote|These|Punkt|Nr|Bd|S)$", re.I)
 
+# the same behind the stop, as in English: "ideology.!7" (17), "action.2!" (21), "politics.>0" (50), "us.??" (22)
+BEHIND = re.compile(r"(?<=[.,;:”’\"')\]])([\d!?>#+*°{}|\]lI’'‘-]{1,4})(?=\s|$|[—–])|(?<=[^\W\d_])([!?>#}]\d)(?=[—–])")
+FIGURE = {">": "5", "‘": "4", "*": "4", "+": "4", "#": "4", "’": "7", "?": "27", "®": "68", "{": "2"}  # what such a sign mostly stands for
+
+def behind(t, quoted=False):
+    """[(start, end, what it may be)], a point for each sign that says nothing: "5.", ".0" """
+    out = []
+    for m in BEHIND.finditer(t):
+        k = 1 if m[1] else 2; a, b = m.span(k); w = m[k]; whole = w
+        if k == 1 and not re.search(r"[^\W\d_][.,;:”’\"')\]]{1,3}$", t[:a]): continue
+        while len(w) > 1 and w[0] in "’'‘-" : w, a = w[1:], a + 1
+        if len(w) > 3 or w.isdecimal() and (w == whole or len(w) < 2): continue
+        if w == "‘" and (quoted or t[a - 1] not in ".,;:"): continue
+        if w != "‘" and not re.search(r"[\d!?>#+*°{}|]", w) or w in "?!" and re.search(r"[^.,;:][”’\"')\]]+$", t[:a]): continue  # really asked: "(why?)", "“who”?"
+        out.append((a, b, re.sub(r"\D", ".", w.translate(str.maketrans("!lI|]}", "111111")))))
+    return out
+
 def garbled(t):
     """[(start, end, figures read or None, certainty)]: scraps standing where a note number may stand."""
     out = []
     for m in GARBLED.finditer(t):
         w, a, b, rest = m[2], m.start(2), m.end(2), t[m.end(2):]
         noun = not re.search(r"(?:\b[a-zäöüß]\w*|[«»”“])$", t[:m.start()])  # "Erkenntnisinteresse 16," - only if the number is the right one
+        if m[1] and re.fullmatch("[1I!][sS]", w) or w == "‘" and re.match(r"\s*[‘“]", rest): continue  # "what 1s important"
         if w.isdecimal():  # "findet 28, Hier": set apart, and the full stop read as a comma
             if not m[1] or len(w) > 3 or not re.match(r"[.,;][«»”“\"]*(?:\s|$)", rest) or BEFORE_NUMBER.search(t[:m.start()]): continue
         elif not w.strip("?!"):
@@ -561,6 +690,7 @@ def plain_numbers(pages):
     else: groups = [(text[p], [r.get("added") or r["closing"] for r in note[p]]) for p in pages]
     after = r"(?=\s|$|[.,;:!?«»”“\")\]…])"
     quotes = Counter(ch for rows in text.values() for r in rows for ch in r["text"] if ch in "»«„“”")
+    single = any("‚" in r["text"] for rows in text.values() for r in rows)
     guillemets = quotes["«"] > 10 and quotes["”"] * 10 < quotes["«"]
     for main, notes in groups:
         found = []
@@ -571,6 +701,7 @@ def plain_numbers(pages):
             for m in re.finditer(r"(?<=[^\W\d_])”(?=[.,])", t) if guillemets else []: add(m.start(), m.end(), None, -1)  # not a quotation mark of this paper
             for m in re.finditer(r"\d{1,3}", t):
                 if all(c[3] is True for c in r["chars"][m.start():m.end()]): add(m.start(), m.end(), int(m[0]), 3)
+            for a, b, read in behind(t, single): add(a, b, read, .6)
             for a, b, read, sure in garbled(t):
                 k = re.match(r"[?!]+(?=\d+$)", t[a:b])  # "sind?33.": a real question mark before a number that was read well
                 if k and read in notes and t[a + k.end():b] == str(read): add(a + k.end(), b, read, 2)
@@ -578,6 +709,7 @@ def plain_numbers(pages):
                 else: add(a, b, read, sure)
             for m in re.finditer(r"(?<=[.!?,;:«»”“\"')])[\d*°IliJroOQSsBZzqT]{1,3}" + after, t):  # partly misread: "I6"
                 x = m[0].translate(LOOKS)
+                if m[0] == "I" and t[m.start() - 1] in "“„«" : continue  # the “I”
                 if not m[0].isdecimal(): add(m.start(), m.end(), int(x) if x.isdecimal() else None, 0)
             for m in re.finditer(r"(?<=[^\s\d(/–-])(?<!\d[.,:])\d{1,3}(?!\d)" + after, t): add(m.start(), m.end(), int(m[0]), 2)
             for m in re.finditer(r"(?<=[.!?,;:«»”)] )(?<!\bS\. )(?<!\bNr\. )(?<!\bBd\. )(?<!\bArt\. )(?<!\bp\. )\d{1,3}(?=\s+[A-ZÄÖÜ»“„]|\s*$)", t): add(m.start(), m.end(), int(m[0]), 1)
@@ -586,12 +718,14 @@ def plain_numbers(pages):
                 for m in re.finditer(r"(?<=[^\W\d_])['’‘]$", t): add(m.start(), m.end(), None, -1)
             for m in re.finditer(r"(?<=[a-zäöüß«])\?(?=\s+[A-ZÄÖÜ])", t):
                 if no_question(main, r, m.start()): add(m.start(), m.end(), None, -2)
-            for m in re.finditer(r"(?<=[^\s(*])[*°•^®©]{1,2}" + after, t): add(m.start(), m.end(), None, 0)
+            for m in re.finditer(r"(?<=[^\s(*])[*°•^®©]{1,2}" + after + r"|(?<=[a-zäöüß]{3})\+(?=\s)", t): add(m.start(), m.end(), None, 0)
         spot = {id(r): k for k, r in enumerate(main)}; found.sort(key=lambda f: (spot[id(f[0])], f[1]))
         def score(n, f):
             r, a, b, read, sure = f
             if sure == -2: return .2
+            if sure == .6: return (3.3 if read == str(n) else 2.2 if read.strip(".") else 1.4 if str(n) in FIGURE.get(r["text"][a:b], "") else 1) if re.fullmatch(read, str(n)) else .3
             if isinstance(n, str): return 3 + sure if str(read) == n else 0 if sure in (.4, .5) else 1 if read is None and not sure else .6 if read is None else 0
+            if sure == .5 and read == n and len(str(read)) < b - a: return 1.2  # "praxis>!": rather 51 than 1
             if read == n: return 3 + sure
             if sure == .4: return 0
             if sure == .5: return .9 if str(read) in str(n) else .3  # "7%" for 70; "« 7," for 69
@@ -615,7 +749,7 @@ def plain_numbers(pages):
         now, stops = None, []
         for b, (r, i, j, read, sure) in enumerate(found):  # the text may point to the same note twice
             if b in pairs: now, chapter = pairs[b], whose[b]
-            elif now and now == read and read > 9 and r["text"][i - 1] != " " and sure in (.5, 2): again[b] = now; whose[b] = chapter
+            elif now and now == read and isinstance(read, int) and read > 9 and r["text"][i - 1] != " " and sure in (.5, 2): again[b] = now; whose[b] = chapter
         pairs |= again
         settled = any(k is not None for k in owner) and len(set(pairs) - set(again)) == len(notes) and all(found[b][4] == 3 for b in pairs)  # every note has its raised number: "TCA1" is none
         if settled: main[0]["settled"] = True
@@ -678,12 +812,23 @@ def roman(t):
     v = [dict(i=1, v=5, x=10, l=50)[c] for c in t]
     return sum(-a if a < b else a for a, b in zip(v, v[1:] + [0]))
 
+def capitals(t): L = [c for c in t if c.isalpha()]; return len(L) > 3 and sum(c.isupper() for c in L) > .75 * len(L)
+def missed_heads(live, usual, n):
+    """Running titles that were not known by their words: the number was misread ("AO", "11]"), or the title stands on one or two pages only.
+    Where most pages (n of them) have one, a first line in capitals at that height, with space below, is one as well. usual: the heights of the others."""
+    if len(usual) < .5 * n or len(usual) < 6: return
+    y = median(usual); off = median([abs(v - y) for v in usual])
+    for p, rows in live.items():
+        if len(rows) < 3 or not abs(rows[0]["y"] - y) < max(8, 3 * off) or not capitals(rows[0]["text"]): continue
+        step = median([b["y"] - a["y"] for a, b in zip(rows[1:], rows[2:])])
+        if rows[1]["y"] - rows[0]["y"] > step * 1.25: rows[0]["kind"], rows[0]["why"] = "excluded", "ヘッダー・ページ番号"; live[p] = rows[1:]
+
 def roman_pages(live, labels):
     """Front matter counted in small roman numbers: "xiv preface", "preface xv". They must run along with the pages, three at least."""
     found = []
     for p, rows in live.items():
         for r in rows[:1] + rows[1:][-1:]:
-            for t in {r["text"].split()[0], r["text"].split()[-1]}:
+            for t in {w.lower() if capitals(r["text"]) else w for w in (r["text"].split()[0], r["text"].split()[-1])}:  # "PREFACE  Xi"
                 if roman(t): found.append((roman(t) - p, p, r, t))
     off = Counter(k for k, p in {(k, p) for k, p, _, _ in found}).most_common(1)
     if not off or off[0][1] < 3: return {}
@@ -702,9 +847,26 @@ def refers(rows, n):
         if str(n) in "".join(c[0] if c[3] else " " for c in r["chars"]).split(): return True
     return False
 
-def lists_books(rows, i, body):
-    """Is this line the heading of the bibliography? It may be set like the text: then it is in capitals, or what follows is smaller."""
-    r = rows[i]; return bool(LITERATURE.fullmatch(r["text"])) and (r["bold"] or r["size"] > body + 0.3 or r["text"].isupper() or i + 1 < len(rows) and rows[i + 1]["size"] < r["size"] - 0.4)
+def books_follow(after):
+    """Do these lines name books? Names in front, years within, and hardly a line of running text."""
+    after = after[:16]; names = sum(bool(ENTRY.match(r["text"])) for r in after); years = sum(bool(YEAR.search(r["text"])) for r in after)
+    return names > 1 and years > 1 and names + years > len(after) * .5
+
+def names_books(t):
+    """Is this, for all the misread letters and blanks in it, the name of a bibliography?"""
+    if LITERATURE.fullmatch(t) or MAYBE.fullmatch(t): return True
+    t = re.sub(r"^(?:[\dIVX]{1,4}[.)]?\s+)", "", t.strip())
+    if len(t) > 60 or not t[:1].isupper() and len(re.findall(r"\b\w\b", t)) < 5: return False
+    t = re.sub(r"[\W\d_]+", "", t).lower()
+    return len(t) > 7 and any(t == n or t[0] == n[0] and abs(len(t) - len(n)) < 3 and alike(t, n, .87) for n in NAMES)
+
+def lists_books(rows, i, body, scan=False, later=()):
+    """Is this line the heading of the bibliography? It may be set like the text: then it is in capitals, or what follows is smaller,
+    or books follow, be it on the next page. later: the lines of the next page"""
+    r = rows[i]
+    if len(r["text"]) > 90: return False
+    if LITERATURE.fullmatch(r["text"]) and (r["bold"] or r["size"] > (body * 1.1 if scan else body + .3) or r["text"].isupper() or not scan and i + 1 < len(rows) and rows[i + 1]["size"] < r["size"] - 0.4): return True
+    return names_books(r["text"]) and books_follow(rows[i + 1:] + list(later))
 
 def set_apart(rows, i, body, step):
     """A heading of the size of the text, in a PDF that is no scan: all capitals or all slanted, with space above and below; it may have two or three lines."""
@@ -723,12 +885,25 @@ def heading_line(rows, i, left, right, step):
     r = rows[i]; t = r["text"]
     after = rows[i + 1] if i + 1 < len(rows) and not rows[i + 1].get("figure") else None
     if i and after and not after.get("foot") and r["x0"] < left + 4 and r["x1"] < right - 12 and r["y"] - rows[i - 1]["y"] > step * 1.7 and after["y"] - r["y"] > step * 1.7 \
-            and re.match(r"(?:\S{1,4}\s+)?[A-ZÄÖÜ„»][^\W\d_]{2}", t) and not re.search(r"[.,;:–-]$", t) and sum(c.isalpha() for c in t) > len(t) * .6: return True  # a line with much space on both sides
+            and re.match(r"(?:\S{1,4}\s+)?[A-ZÄÖÜ„»][^\W\d_]{2}|\S\s+[^\W\d_]{3}", t) and not re.search(r"[.,;:–-]$", t) and sum(c.isalpha() for c in t) > len(t) * .6: return True  # a line with much space on both sides
     if not after or after.get("foot") or r["x0"] > left + 4 or r["x1"] > right - 40 or after["x0"] < left + 5: return False
     if re.search(r"[.,;:–-]$", t) or len(t) < 8 or sum(c.isalpha() for c in t) < len(t) * .6: return False
     above, below = r["y"] - rows[i - 1]["y"] if i else 99, after["y"] - r["y"]
     if re.match(r"(\d{1,2}|[IVX]+)\.\s+[A-ZÄÖÜ„»]", t): return above > step * 1.35 and below > step * 1.12
     return bool(i) and above > step * 1.7 and below > step * 1.12 and t[0].isupper()
+
+def heading_block(rows, i, left, step):
+    """A numbered heading that a scan shows as ordinary text, of one to three lines, with space around it: "II. Zur Dynamik komplexer Systeme".
+    -> the number of its lines, 0 if it is none"""
+    if not re.match(r"(?:\d{1,2}(?:\.\d{1,2})*|[IVXl]{1,5})\.?\s+[A-ZÄÖÜ„»]", rows[i]["text"]) or abs(rows[i]["x0"] - left) > 6: return 0
+    b = i
+    while b + 1 < len(rows) and b - i < 3 and rows[b + 1]["y"] - rows[b]["y"] < step * 1.3: b += 1
+    if b - i > 2 or any(r.get("foot") or r.get("figure") for r in rows[i:b + 1]) or b + 1 < len(rows) and rows[b + 1].get("foot"): return 0
+    above, last = rows[i]["y"] - rows[i - 1]["y"] if i else 99, b + 1 == len(rows)
+    below = 99 if last else rows[b + 1]["y"] - rows[b]["y"]
+    t = " ".join(r["text"] for r in rows[i:b + 1])
+    if above < step * (2 if last else 1.45) or below < step * 1.45 or last and i == 0: return 0
+    return 0 if re.search(r"[.,;:–-]$", t) or sum(c.isalpha() for c in t) < len(t) * .6 or len(t) > 200 else b - i + 1
 
 def trusted_bold(rows, i, right, step):
     """Recognised text calls single lines bold by mistake; a bold heading is also short and stands apart."""
@@ -788,7 +963,8 @@ def classify(pages, edits, imaged=False):
             elif m and not re.search(r"\d+/\d+$", r["text"]): labels[p] = (m[1], "印刷された番号", dict(y=r["y"], edge=-1 if r is rows[-1] else 0))
         live[p] = [r for r in rows if "kind" not in r]
 
-    front = roman_pages(live, labels)
+    pages_read = sum(bool(rows) for rows in live.values()); front = roman_pages(live, labels)
+    missed_heads(live, [rows[0]["y"] for p, rows in pages.items() if rows and rows[0].get("why") == "ヘッダー・ページ番号" and capitals(rows[0]["text"])], pages_read)
     misread_page_numbers(live, labels)
     small_prints(live, labels)
     scan = even_out(live, imaged)
@@ -805,14 +981,15 @@ def classify(pages, edits, imaged=False):
     try: gaps = 0 if scan else line_step({p: [r for r in rows if abs(r["size"] - body) < .3] for p, rows in live.items()})  # usual distance of the lines
     except IndexError: gaps = 0  # hardly any whole line
     titled, back = False, False  # back: abstract, author's address
-    begun = False
+    begun = abstract = False
     expected, literature, started, ended = 1, False, False, False  # ended: past the bibliography
+    order = sorted(live); after = {p: live[q] for p, q in zip(order, order[1:])}
     for p, rows in live.items():
         # notes: the first small row that carries the next note number, down to the foot of the page
         first, listed = None, literature
         for i, r in enumerate(rows if not closing else []):
             above = rows[i - 1] if i else None
-            if lists_books(rows, i, body): listed = True
+            if lists_books(rows, i, body, scan, after.get(p, ())): listed = True
             elif r["bold"] or r["size"] > body + 0.3 or BACK.match(r["text"]): listed = False
             if forced.get(id(r), "note") != "note": continue
             # the second line of a book in the bibliography ("of California", "12 (3), 4") is no note
@@ -822,7 +999,7 @@ def classify(pages, edits, imaged=False):
                 any(re.match(str(int(m[1]) + k) + r"\s+\S", x["text"]) for x in rows[i + 1:] for k in (1, 2))  # numbers went unread before
             ahead = ahead or m and refers(rows[:i], int(m[1]))
             if not m and i and r["size"] < body - 0.4 and all(x["size"] < body - 0.4 for x in rows[i:]) \
-                    and re.match(r"\S{1,2}\s+\S", r["text"]) and not re.match(r"(\d{1,3})\s+\S", rows[i + 1]["text"] if i + 1 < len(rows) else "") \
+                    and re.match(r"\S{1,2}\s+\S", r["text"]) and not (scan and (re.match(r"\d\.\s", r["text"]) or (w := r["text"].split()[0]).lower() in SMALL_WORDS | GLUED or w in FUNCTION)) and not re.match(r"(\d{1,3})\s+\S", rows[i + 1]["text"] if i + 1 < len(rows) else "") \
                     and (refers(rows[:i], expected) or refers(rows[:i], 1)):
                 if not refers(rows[:i], expected): expected = 1  # numbering starts again with a chapter
                 first = i; r["unread"] = True; break
@@ -849,6 +1026,8 @@ def classify(pages, edits, imaged=False):
                 r["kind"] = "heading"; literature = False; continue
             if f is None and r.get("figure"):
                 r["kind"] = "figure"; r["doubt"].append("表や図の中の文字と見た"); continue
+            if f is None and r.get("caption"):
+                r["kind"] = "quote"; continue
             if f == "note" or f is None and first is not None and i >= first:
                 m = re.match(r"(\d{1,3})\s+\S", r["text"])
                 n = int(m[1]) if m else None
@@ -866,11 +1045,13 @@ def classify(pages, edits, imaged=False):
                 continue
             small, big = r["size"] < body - 0.4, r["size"] > (body * 1.1 if scan else body + 0.3)
             if literature and BACK.match(r["text"]): literature = False
+            if scan and p == min(live) and small and ABSTRACT.match(r["text"]): abstract = True
+            elif not small: abstract = False
             if f:
                 r["kind"] = f; started |= f == "body"
                 if f == "heading": literature = bool(LITERATURE.fullmatch(r["text"])); ended |= literature
             elif ended and big and INDEX.fullmatch(r["text"]): r["kind"], literature = "heading", True  # listed, not translated
-            elif lists_books(rows, i, body) and (r["bold"] or big or not scan or r["text"].isupper()): r["kind"], literature, ended = "heading", True, True
+            elif lists_books(rows, i, body, scan, after.get(p, ())): r["kind"], literature, ended = "heading", True, True
             elif scan and i and rows[i - 1]["kind"] == "heading" and not started and re.match(r"(Von|By|Par)\s+[A-ZÄÖÜ]", r["text"]): r["kind"] = "front"
             elif scan and i and r["x0"] > left + 25 and (rows[i - 1].get("epigraph") or rows[i - 1]["kind"] == "heading" and r["text"][0] in OPEN):
                 r["kind"], r["epigraph"] = "quote", True
@@ -879,6 +1060,11 @@ def classify(pages, edits, imaged=False):
                 r["kind"], r["epigraph"] = "quote", True; r["doubt"].append("見出しの下の題辞と見た")
             elif scan and not started and not titled and p == min(live) and any(x["size"] > body * 1.1 for x in rows[i + 1:i + 4]) and NAME.fullmatch(r["text"]):
                 r["kind"] = "front"; r["doubt"].append("題の上の名前を著者名と見た")
+            elif scan and not literature and (r.get("block") or (n := heading_block(rows, i, left, step))):
+                if not r.get("block"):
+                    mark = [i]
+                    for x in rows[i:i + n]: x["block"] = mark
+                r["kind"] = "heading"; titled = True
             elif scan and heading_line(rows, i, left, right, step):
                 r["kind"] = "heading"; literature = False; titled = True
                 if not re.match(r"(\d+|[IVX]+)\.?\s", r["text"]): r["doubt"].append("前後が空いた短い行を見出しと見た")
@@ -895,7 +1081,7 @@ def classify(pages, edits, imaged=False):
                 elif not started: titled = True
                 back = titled and bool(BACK.fullmatch(r["text"].strip(" :")))
                 if titled and not re.match(r"(\d+|[IVX]+)\.(?:\s|$)", r["text"]): r["doubt"].append("前後から離れた短い行を見出しと見た")
-            elif back: r["kind"] = "front"
+            elif back or abstract: r["kind"] = "front"
             elif not scan and started and gaps and (how := set_apart(rows, i, body, gaps)):
                 r["kind"], r["apart"] = "heading", how; literature = False
                 if how == "slanted": r["doubt"].append("斜体の離れた行を見出しと見た")
@@ -920,7 +1106,11 @@ def classify(pages, edits, imaged=False):
         while k < len(main):
             n = k
             while n < len(main) and main[n]["x0"] > left + 7 and abs(main[n]["x0"] - main[k]["x0"]) < 3 and id(main[n]) not in forced: n += 1
-            if n - k >= 3 and main[n - 1]["y"] - main[k]["y"] < 20 * (n - k):
+            head = main[k - 1] if scan and k and n > k else None
+            if head and re.match(r"[\dlIO]{1,3}[.)]\s", head["text"]) and abs(head["x0"] - left) < 5 and len(head["text"]) > 40 and not head["text"].endswith(":") \
+                    and main[k]["y"] - head["y"] < step * 1.4:  # "1. ..." with its further lines set in
+                for r in main[k:n]: r["hung"] = r["y"] - head["y"] < step * 1.4 * (main.index(r) - k + 1)
+            elif n - k >= 3 and main[n - 1]["y"] - main[k]["y"] < 20 * (n - k):
                 for r in main[k:n]: r["kind"] = "quote"
                 main[k]["doubt"].append("字下げの続く行を引用と見た")
             k = max(n, k + 1)
@@ -970,11 +1160,11 @@ def rows_forced(pages, edits):
         if e["op"] != "kind": continue
         hit = False
         for a in e["rows"]:
-            r = min((r for r in pages.get(a["page"], [])), key=lambda r: abs(r["y"] - a["y"]) + abs(r["x0"] - a["x"]) / 10, default=None)
+            r = min((r for r in pages.get(a["page"], [])), key=lambda r: abs(r["y"] - a["y"]) + abs(r["x0"] + r.get("lean", 0) - a["x"]) / 10, default=None)
             if r and abs(r["y"] - a["y"]) < 2:
                 hit = True
                 r.pop("why", None); out[id(r)] = e["kind"]
-                if e["kind"] == "excluded": r["why"] = "手で外した"
+                if e["kind"] == "excluded": r["why"] = "手で削除した"
         e["lost"] = not hit
     return out
 
@@ -994,7 +1184,7 @@ def find_edit(edits, ops, c):
 def find_row_edit(edits, ops, r):
     hit = None
     for e in edits:
-        if e["op"] in ops and e["page"] == r["page"] and abs(e["y"] - r["y"]) < 2 and r["x0"] - 2 <= e["x"] <= r["x1"] + 2:
+        if e["op"] in ops and e["page"] == r["page"] and abs(e["y"] - r["y"]) < 2 and r["x0"] - 2 <= e["x"] - r.get("lean", 0) <= r["x1"] + 2:
             e["lost"] = False; hit = e["op"]
     return hit
 
@@ -1002,11 +1192,29 @@ def short_line(tail, rows):
     room = max(x["x1"] for x in rows) - tail["x1"]
     return room > 90 or room > 40 and bool(re.search(r"[.!?:)][»«”“’\d]*$", tail["text"]))
 
-def paragraphs(pages, edits):
-    paras, margins = [], {}
+def book_lists(pages):
+    """How each list at the end is set, by id of its rows: "hung" if the further lines of an entry are set in, "flush" if all lines
+    of a bibliography begin at the same place, "lines" if it is an index, where every line at the edge is an entry"""
+    lists, how = [], {}
     for p, rows in pages.items():
-        xs = Counter(round(r["x0"]) for r in rows if r["kind"] == "body")
-        margins[p] = xs.most_common(1)[0][0] if xs else None
+        for r in rows:
+            if r["kind"] == "heading" or not lists: lists.append({})
+            if r["kind"] == "literature": lists[-1].setdefault(p, []).append(r)
+    for v in lists:
+        rows = [r for x in v.values() for r in x]; inner = 0
+        for x in v.values(): low = min(r["x0"] for r in x); inner += sum(r["x0"] > low + 4 for r in x)
+        books = sum(bool(ENTRY.match(r["text"])) for r in rows) >= .15 * len(rows)
+        for r in rows: how[id(r)] = "hung" if inner > .08 * len(rows) else "flush" if books else "lines"
+    return how
+
+def paragraphs(pages, edits, scan=False):
+    """scan: the height of a line says little there, the distance of the lines tells where a gap is"""
+    paras, margins = [], {}
+    try: step = line_step({p: [r for r in rows if r["kind"] == "body"] for p, rows in pages.items()}) if scan else 0
+    except IndexError: step = 0
+    lists = book_lists(pages)
+    for p, rows in pages.items():
+        main = [r for r in rows if r["kind"] == "body"]; margins[p] = margin(main) if main else None
     # papers without indented first lines: a paragraph ends where its last line stops short
     flush = indented = 0; right = {}
     said = lambda r: "".join(c[0] for c in r["chars"] if not c[3] or c[3] == "stray").rstrip()  # without the note number
@@ -1029,6 +1237,8 @@ def paragraphs(pages, edits):
             q = last.get(stream)
             if kind == "body" and q and q["kind"] != "body" and whole and q["rows"][0]["page"] == whole["rows"][-1]["page"] == p - 1 \
                     and r["text"][:1].islower() and not ends(said(whole["rows"][-1])): q = last[stream] = whole  # an imprint stood below the text
+            if kind == "body" and q and q["kind"] != "body" and whole and whole["rows"][-1]["page"] == p - 1 and not ends(said(whole["rows"][-1])) \
+                    and any(x["kind"] == "figure" and x["y"] < r["y"] for x in rows) and all(x["kind"] == "figure" or x.get("caption") for x in rows if x["kind"] != "excluded" and x["y"] < r["y"]): q = last[stream] = whole  # a table on top of the page
             tail = q["rows"][-1] if q else None
             new, doubt = True, list(r["doubt"])
             height = r["y1"] - r["y0"]
@@ -1040,16 +1250,23 @@ def paragraphs(pages, edits):
                 gap = r["y"] - tail["y"] if same_page else 0
                 if kind in ("body", "quote"):
                     base = margins[p] if kind == "body" and margins[p] is not None else min(x["x0"] for x in q["rows"])
-                    new = r["x0"] - base > 4 or gap > height * 1.7
+                    new = r["x0"] - base > 4 or gap > max(height * 1.7, step * 1.4) or bool(step) and kind == "body" and gap > step * 1.4 and bool(ends(said(tail)))
                     if unindented and kind == "body" and same_page and tail["x1"] < right[p] - 12 and ends(said(tail)): new = True
                     if any(x["kind"] == "figure" and tail["page"] == p and tail["y"] < x["y"] < r["y"] for x in rows) and not re.search(r"[.!?:]\S{0,4}$", tail["text"]): new = False  # runs on around a table
                     if not same_page and not new and re.search(r"[.!?][«”“’)\d\s]*$", tail["text"]) and tail["x1"] < max(x["x1"] for x in q["rows"]) - 12:
                         new = True; doubt.append("ページの変わり目で、前の段落の続きか分からない")
+                    if r.get("caption") and tail.get("caption") and same_page: new = False
+                    if r.get("hung"): new = False
                 elif kind == "front":  # an abstract runs on, an address or a list of names does not
-                    new = not same_page or gap > height * 1.6 or abs(r["size"] - tail["size"]) > 0.3 or bool(BACK.match(r["text"])) or "@" in r["text"] \
+                    new = not same_page or gap > max(height * 1.6, step * 1.2) or abs(r["size"] - tail["size"]) > 0.3 or bool(BACK.match(r["text"])) or "@" in r["text"] \
                           or short_line(tail, rows) and not r["text"][:1].islower() and not tail["text"].endswith("-")
+                elif kind == "heading" and r.get("block") and r["block"] is tail.get("block"): new = False
                 elif kind == "heading": new = not same_page or gap > height * 1.7 or abs(r["size"] - tail["size"]) > 0.3 or r.get("apart") != tail.get("apart") or bool(re.match(r"(?:[a-h]|[IVX]+)[.)]\s+[A-ZÄÖÜ„»“]", r["text"]))
-                elif kind == "literature": new = r["x0"] <= min(x["x0"] for x in rows if x["kind"] == kind) + 3
+                elif kind == "literature":
+                    if lists[id(r)] != "flush" or not step:
+                        low = min(x["x0"] for x in rows if x["kind"] == kind); inner = [x["x0"] - low for x in rows if x["kind"] == kind and x["x0"] > low + 4]
+                        new = r["x0"] <= low + (max(3, min(7, median(inner) / 2)) if step and inner else 3)
+                    else: new = gap > height * 1.7 or bool(ENTRY.match(r["text"]) and (ends(tail["text"]) or short_line(tail, rows)))
             e = find_row_edit(edits, ("pjoin", "psplit"), r)
             if e: new, doubt = e == "psplit" or q is None, []
             if new:
@@ -1070,11 +1287,22 @@ def row_char(r, i):
 PREFIX = set("ver er be ge zer ent emp miß un ein auf aus ab an vor zu zusammen durch um über unter nach her hin wieder zurück ange aufge ausge einge abge vorge zuge".split())
 APART = set("self non half well ill cross counter ex co semi pre pan sub".split())  # often written with a hyphen
 
+OWN = Counter()  # the words of the paper being read, as they stand within its lines
+def own_words(pages):
+    """Counted in the letters as the PDF has them, so that no correction changes how a word elsewhere is joined. What a line end cuts off counts for nothing."""
+    out, cut = Counter(), False
+    for rows in pages.values():
+        for r in rows:
+            t = r["text"].rstrip(); W = re.findall(r"[^\W\d_]+(?:-[^\W\d_]+)*", t); now = t[-1:] in ("-", "\u00ad", "¬")
+            out.update(w.lower() for w in W[bool(cut):len(W) - now]); cut = now
+    return out
+
 def join_word(a, b, before):
     """How "a-" + "b" at a line end is written: (keep the hyphen?, doubtful?)"""
     n = often
     if b.lower() in KEEP_HYPHEN: return True, False
     if not b[:1].islower(): return True, False
+    if OWN[(a + b).lower()] > OWN[f"{a}-{b}".lower()]: return False, False  # undivided elsewhere in this paper: "con-scientia"
     if before == "-": return not n(a + b), not n(a + b)  # "Bottom-Up-Pro-gramm"
     if a[:1].isupper() and not a.endswith("isch") or a.lower() in ("neo", "post", "anti", "inter", "supra", "trans", "pseudo", "quasi"):
         return False, bool(WORDS) and not n(a + b) and a.lower() in APART  # a hyphenated noun would go on with a capital: "Alternativ-Lösungen"
@@ -1314,7 +1542,7 @@ def sentences(par, edits):
         out.append(dict(kind=par["kind"], note=par["note"] if par["kind"] == "note" else None, first=k == 0, text=text,
             marks=[[max(0, i - a), n, c[3][3] if isinstance(c[3], tuple) and len(c[3]) > 3 else None] for i, n, c in marks if a < i <= b or i == a == 0], doubt=doubt,
             hyphens=[h for i, h in hyphens if a <= i < b],
-            pages=sorted({p for p, _ in rects}), anchor=anchor(cs[0]), at_line_start=k == 0 or cs[0][1] - rows[cs[0][4], cs[0][5]]["x0"] < 1.5,
+            pages=sorted({p for p, _ in rects}), anchor=anchor(cs[0]), at_line_start=k == 0 or cs[0][1] - rows[cs[0][4], cs[0][5]]["x0"] - rows[cs[0][4], cs[0][5]].get("lean", 0) < 1.5,
             rects=[[p, round(x0, 1), round(rows[p, y]["y0"], 1), round(x1, 1), round(rows[p, y]["y1"], 1)] for (p, y), (x0, x1) in rects.items()],
             _chars=cs, **(dict(more=True) if par["kind"] == "note" and par["rows"][0].get("more") else {}), **(dict(part=par["rows"][0]["part"]) if "part" in par["rows"][0] and par["kind"] == "note" else {}), **(dict(endnote=True) if par["rows"][0].get("endnote") and par["kind"] == "note" else {})))
     return out
@@ -1410,6 +1638,22 @@ def suspect(sents, settled=False):
 def overlap(a, b):
     return sum(max(0, min(r[3], q[3]) - max(r[1], q[1])) for r in a for q in b if r[0] == q[0] and abs(r[2] - q[2]) < 3)
 
+def deleted(sents, edits):
+    """Sentences the reader has taken out: specks that were read as letters. They go when all else is settled, so that nothing else is read in another way. -> the others, those"""
+    gone = []
+    for e in edits:
+        if e["op"] != "delete": continue
+        s = next((s for s in sents if s["anchor"] == {k: e[k] for k in ("page", "x", "y")} and (s["text"] == e["text"] or difflib.SequenceMatcher(None, s["text"], e["text"], autojunk=False).ratio() > .8)), None)
+        if s: e["lost"] = False; gone.append(s)
+    if not gone: return sents, gone
+    out, before = [s for s in sents if not any(s is g for g in gone)], None
+    for a, b in zip(sents, sents[1:]):  # the one behind it begins the paragraph now
+        if any(a is g for g in gone) and a["first"] and b["par"] == a["par"]: b["first"] = True
+    for s in out:
+        if before and s["par"] != before["par"] and re.search(r"[.!?:…][" + re.escape(CLOSE) + r"]*$", before["text"]): s["doubt"] = [d for d in s["doubt"] if d != "前の段落が文の途中で終わっている"]
+        if s["kind"] == "body": before = s
+    return out, gone
+
 def keep_ids(sents, old):
     """Same place and text -> same ID. Returns next number and old sentences left without a successor."""
     nxt = old.get("next_id", 1) if old else 1
@@ -1445,8 +1689,12 @@ def keep_ids(sents, old):
 # ---------- 7. all together ----------
 
 def detect_language(t):
+    if len(re.findall("[ぁ-んァ-ヶ]", t)) > .12 * len(re.findall(r"[^\W\d_]", t)) > 0: return "ja"  # however many foreign books it names
     from plamo_server import detect
     return detect(t)
+
+@functools.lru_cache(1)
+def ORDERED(): return hashlib.sha256(inspect.getsource(best_order).encode()).hexdigest()
 
 CACHES = {}  # folder -> what the last run read: the rows of the PDF and the sentences of every paragraph
 
@@ -1459,7 +1707,12 @@ def known_parts(folder, sha):
     if not c:
         try: c = pickle.load(open(os.path.join(folder, "cache.pkl"), "rb"))
         except Exception: c = None
-    return c if c and c["key"] == want else dict(key=want, rows=None, sents={})
+    if c and c["key"] == want: return c
+    kept = {}  # the rules are other ones, the PDF is the same: what takes longest does not depend on them
+    if c and c["key"][1] == sha:
+        if c.get("ordered") == ORDERED(): kept["orders"] = c.get("orders", {})
+        if c.get("slant"): kept.update(slant=dict(c["slant"], old=True), measured=c.get("measured"))
+    return dict(key=want, rows=None, sents={}, **kept)
 
 ONE = threading.Lock()  # one paper is read at a time
 
@@ -1470,31 +1723,39 @@ def build(pdf, folder, save=True):
         finally:
             if was: gc.enable()
 
-def _build(pdf, folder, save, opened=None, right=None, cache=None):
-    """right: the words that are put right by themselves (reread.likely). They are found in a first round, without the letters the reader wrote."""
+def _build(pdf, folder, save, opened=None, right=None, cache=None, was=None):
+    """right: the words that are put right by themselves (reread.likely). They are found in a first round, without the letters the reader wrote. was: which corrections there were when it began"""
     path = lambda n: os.path.join(folder, n)
     load = lambda n, d: json.load(open(path(n), encoding="utf-8")) if os.path.exists(path(n)) else d
-    edits, old = load("edits.json", []), load("doc.json", None)
-    for e in edits: e["lost"] = e["op"] in ("kind", "pjoin", "psplit", "sjoin", "ssplit", "hkeep", "hdrop")
+    was = was or given.stamp(folder); edits, old = load("edits.json", []), load("doc.json", None)
+    for e in edits: e["lost"] = e["op"] in ("kind", "pjoin", "psplit", "sjoin", "ssplit", "hkeep", "hdrop", "delete")
     doc = opened or pymupdf.open(pdf)
     sha = hashlib.sha256(open(pdf, "rb").read()).hexdigest()
+    if opened is None and upright_pdf.stands(doc):  # Japanese in upright lines is read in a way of its own
+        res = given.onto(upright_pdf.build(doc, pdf, folder, sha, old, keep_ids, edits), folder)
+        if save: given.put(res, folder, was)
+        return dict(res, sentences=[dict(s, _chars=[]) for s in res["sentences"]])
     cache = cache or known_parts(folder, sha); fresh = not cache["rows"]; ORDERS.update(cache.get("orders", {}))
     if fresh:
         dropped = []
         pages = {i + 1: read_rows(doc[i], i + 1, dropped) for i in range(len(doc))}
         rescale(pages, {i + 1: doc[i].rect.width for i in range(len(doc))})
         imaged = reread.scan(doc)
+        if imaged: tidy(pages, {i + 1: (doc[i].rect.width, doc[i].rect.height) for i in range(len(doc))}, dropped)
         cache["rows"] = pickle.dumps((pages, dropped, imaged), 5)
     else: pages, dropped, imaged = pickle.loads(cache["rows"])
+    OWN.clear(); OWN.update(own_words(pages))
+    missing.add(pages, edits)
     words, reading = reread.apply(pages, folder, edits if right is not None else [e for e in edits if e["op"] != "letters"], sha, right or ())  # letters only; every rule below stays as it is
     if sum(len(r["text"]) for rows in pages.values() for r in rows) < 200 * max(1, len(doc) // 4):
         raise SystemExit("このPDFには文字情報がありません。先にOCRが必要です。")
+    if imaged: straighten(pages)
     labels, body, style = classify(pages, edits, imaged)
     for rows in pages.values():
         for r in rows: r.setdefault("kind", "excluded"); r.setdefault("why", "分類できなかった行") if r["kind"] == "excluded" else None
     if imaged: margin_specks(pages, dropped)
     (closing_numbers if style == ")" else plain_numbers if style else glued_numbers)(pages)
-    paras = paragraphs(pages, edits)
+    paras = paragraphs(pages, edits, imaged)
     sents = []
     seen, touched = {}, {e["page"] for e in edits if e["op"] in ("hkeep", "hdrop", "sjoin", "ssplit")}
     for n, par in enumerate(paras):
@@ -1512,11 +1773,11 @@ def _build(pdf, folder, save, opened=None, right=None, cache=None):
     if right is None:
         for s in sents: a = s["anchor"]; s["checked"] = ok.get((a["page"], a["x"], a["y"])) == s["text"]
         right = reread.likely(sents, edits)
-        if right or any(e["op"] == "letters" for e in edits): return _build(pdf, folder, save, doc, right, dict(cache, new=fresh))
+        if right or any(e["op"] == "letters" for e in edits): return _build(pdf, folder, save, doc, right, dict(cache, new=fresh), was)
     fresh = fresh or cache.pop("new", False); reread.righted(sents, right, edits)
-    words = reread.attach(words, sents)
+    words = reread.attach(words, sents); sents, gone = deleted(sents, edits); words = [w for w in words if not any(w["_s"] is s for s in gone)]
     nxt, lost = keep_ids(sents, old)
-    how = hashlib.sha256(b"".join(open(m.__file__, "rb").read() for m in (emphasis, emphasis.ink))).hexdigest()  # measured in another way since: measure again
+    how = hashlib.sha256(b"".join(open(m.__file__, "rb").read() for m in (emphasis, emphasis.ink)) + pymupdf.VersionBind.encode()).hexdigest()  # measured in another way since: measure again
     if cache.get("measured") != how or "slant" not in cache: cache["slant"] = {}; cache["measured"] = how; fresh = True
     had = len(cache["slant"]); how = emphasis.add(dict(sentences=sents), doc, cache["slant"], WORDS)["emphasis"]; fresh = fresh or len(cache["slant"]) > had
     order = {}
@@ -1524,15 +1785,15 @@ def _build(pdf, folder, save, opened=None, right=None, cache=None):
         s["order"] = k; s["par"] = order.setdefault(s["par"], len(order))
         s["labels"] = [labels[p][0] if p in labels else None for p in s["pages"]]
         a = s["anchor"]; s["checked"] = ok.get((a["page"], a["x"], a["y"])) == s["text"]
-    excluded = [dict(page=r["page"], x=round(r["x0"], 1), y=round(r["y"], 1), text=r["text"], why=r["why"])
-                for rows in pages.values() for r in rows if r["kind"] == "excluded"] + dropped
+    excluded = [dict(page=r["page"], x=round(r["x0"] + r.get("lean", 0), 1), y=round(r["y"], 1), text=r["text"], why=r["why"])
+                for rows in pages.values() for r in rows if r["kind"] == "excluded"] + dropped + [dict(page=s["anchor"]["page"], x=s["anchor"]["x"], y=s["anchor"]["y"], text=s["text"], why="手で削除した") for s in gone]
     total = sum(1 for rows in pages.values() for r in rows for c in r["chars"] if c[0] != " ")
     used = {(c[4], round(c[1], 2), round(c[5], 2)) for s in sents for c in s["_chars"] if c[0] != " "}
-    placed = {(p, round(y, 2)) for p, y in {(c[4], c[5]) for s in sents for c in s["_chars"] if c[0] != " "}}
+    placed = {(p, round(y, 2)) for p, y in {(c[4], c[5]) for s in sents + gone for c in s["_chars"] if c[0] != " "}}
     for p, rows in pages.items():  # nothing may vanish
         for r in rows:
             if r["kind"] != "excluded" and (p, round(r["y"], 2)) not in placed:
-                excluded.append(dict(page=p, x=round(r["x0"], 1), y=round(r["y"], 1), text=r["text"], why="どの文にも入らなかった行"))
+                excluded.append(dict(page=p, x=round(r["x0"] + r.get("lean", 0), 1), y=round(r["y"], 1), text=r["text"], why="どの文にも入らなかった行"))
     meta = next((e for e in reversed(edits) if e["op"] == "meta"), {})
     text = " ".join(s["text"] for s in sents if s["kind"] == "body")
     title = next((s["text"] for s in sents if s["kind"] == "heading"), os.path.basename(pdf))
@@ -1542,16 +1803,19 @@ def _build(pdf, folder, save, opened=None, right=None, cache=None):
         pages=[dict(page=p, label=labels[p][0] if p in labels else None, how=labels[p][1] if p in labels else "不明") for p in pages],
         sentences=sents, emphasis=how, excluded=excluded, note_problems=problems,
         orphans=(old or {}).get("orphans", []) + [{k: v for k, v in s.items() if k in ("id", "text", "pages", "kind")} for s in lost],
-        words=[dict({k: v for k, v in w.items() if k != "_s"}, id=w["_s"]["id"]) for w in words], reading=reading, righted=len(right), cases=True,
+        words=[dict({k: v for k, v in w.items() if k != "_s"}, id=w["_s"]["id"]) for w in words], reading=reading, righted=len(right), cases=True, straight=True,
         lost_edits=[e for e in edits if e.get("lost")], characters=dict(total=total, in_sentences=len(used)))
+    given.onto(res, folder)
     if save:
         clean = dict(res, sentences=[{k: v for k, v in s.items() if k[0] != "_"} for s in sents])
-        os.makedirs(folder, exist_ok=True)
-        disk.write(path("doc.json"), json.dumps(clean, ensure_ascii=False))
-        cache["sents"], cache["orders"] = seen, dict(ORDERS); CACHES.clear(); CACHES[os.path.abspath(folder)] = cache
+        given.put(clean, folder, was)
+        cache["sents"], cache["orders"], cache["ordered"] = seen, dict(ORDERS), ORDERED(); CACHES.clear(); CACHES[os.path.abspath(folder)] = cache
         if fresh:
-            with open(path("cache.tmp"), "wb") as f: pickle.dump(cache, f, 5)
-            disk.replace(path("cache.tmp"), path("cache.pkl"))
+            try:
+                with disk.alone(path("cache.pkl")):
+                    with open(path("cache.tmp"), "wb") as f: pickle.dump(cache, f, 5)
+                    disk.replace(path("cache.tmp"), path("cache.pkl"))
+            except OSError: pass  # the reading itself is kept; next time it only takes longer
     return res
 
 def summary(d):

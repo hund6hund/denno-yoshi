@@ -1,4 +1,4 @@
-"""What the reader has made, kept a second time outside this folder, by date: the glossary and, of every paper, mine, edits, names, persons, keep and zotero (which PDF it is); kana, the spellings of names for all papers; works, which book is the original of which.
+"""What the reader has made, kept a second time outside this folder, by date: the glossary and, of every paper, mine, edits, names, persons, keep, given (its language) and zotero (which PDF it is); kana, the spellings of names for all papers; works, which book is the original of which.
 The same folders go to Google Drive too. Nothing of these is ever deleted in either place. To go back, copy the files from there to where they were.
 The program with its whole history goes there as one file, a git bundle: the newest and the one before it. How to set all up again: 入れ直す手順.md"""
 import glob, json, os, re, shutil, string, subprocess, sys, threading, time
@@ -8,7 +8,7 @@ ROOT = where.HOME; PLACE = os.path.join(os.path.expanduser("~"), "Documents", "�
 
 def files(root=ROOT):
     got = [os.path.join(root, "glossary.txt"), *glob.glob(os.path.join(root, "glossary", "**", "*.txt"), recursive=True), os.path.join(root, "reader", "data", "keep.json"), os.path.join(root, "reader", "data", "kana.json"), os.path.join(root, "reader", "data", "works.json")]
-    got += [f for n in ("mine", "edits", "names", "persons", "keep", "zotero") for f in glob.glob(os.path.join(root, "reader", "data", "*", n + ".json"))]
+    got += [f for n in ("mine", "edits", "names", "persons", "keep", "given", "zotero") for f in glob.glob(os.path.join(root, "reader", "data", "*", n + ".json"))]
     return {os.path.relpath(f, root): f for f in got if os.path.isfile(f)}
 def content(path):
     for k in range(20):

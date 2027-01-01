@@ -55,7 +55,7 @@ class Papers(QFrame):
         if self.isVisible(): return self.hide()
         self.w.note_place(); self.look(); self.line.blockSignals(True); self.line.clear(); self.line.blockSignals(False); self.fill(); b = self.w.choice; self.list.setFixedHeight(30 * max(1, min(SEEN, len(self.all))) + 4); self.setFixedWidth(min(700, self.w.width() - 8)); self.adjustSize(); self.move(b.mapToGlobal(QPoint(0, b.height() + 2))); self.show(); self.line.setFocus()
     def take(self, i):
-        if i: n = i.data(Qt.UserRole)["name"]; self.hide(); n != self.w.paper.name and self.w.open(n)
+        if i: n = i.data(Qt.UserRole)["name"]; self.hide(); self.w.open(n) if n != self.w.paper.name else self.w.unveil()
     def eventFilter(self, o, e):
         if e.type() == QEvent.KeyPress:
             k = e.key(); n = self.list.count()
