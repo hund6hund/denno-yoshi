@@ -166,4 +166,4 @@ class Bars:
         else: w.mend.ask("lines", page=w.n)
     def zotero(self): self.sheet = guide.Guide(self.w); self.sheet.show()
     def about(self):
-        self.sheet = Sheet(self.w, "余師について", [(pages.where.NAME + " " + pages.where.VERSION, "対訳を通した脱中心化"), ("作者", "ふんと"), ("翻訳", "PLaMo 8B／2B"), ("文字認識", "Surya"), ("組版", "Typst、jtypeset"), ("書体", "源暎こぶり明朝"), ("画面", "Qt（PySide6）、PyMuPDF")], (400, 240)); self.sheet.show()
+        self.sheet = Sheet(self.w, "余師について", [(pages.where.NAME + " " + pages.where.VERSION, "対訳を通した脱中心化"), ("作者", "ふんと"), ("連絡先", "hund6hund@gmail.com"), ("著作権", "Copyright (C) 2026-2027 ふんと"), ("翻訳", "PLaMo 8B／2B"), ("文字認識", "Surya"), ("組版", "Typst、jtypeset"), ("書体", "源暎こぶり明朝"), ("画面", "Qt（PySide6）、PyMuPDF")], (400, 310)); self.sheet.show()
