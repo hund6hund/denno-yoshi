@@ -1,5 +1,5 @@
 """python release/build.py   - puts together what is handed to others: build/app, and from it the two forms, always both:
-build/denno-yoshi-VERSION-setup.exe (and the same as .zip), and build/denno-yoshi-VERSION.zip for Windows with Smart App Control, without an .exe of our own.
+build/denno-yoshi-VERSION-setup.exe (and the same as .zip), and build/denno-yoshi-VERSION-smart-app-control.zip for Windows with Smart App Control, without an .exe of our own.
 Nothing of the reader's own goes in: no papers, translations, places or permissions, and of the glossary only what release/glossary holds.
 Needs viewer/.venv and ner/.venv as in 入れ直す手順.md, build/python (the embeddable Python 3.11.9 from python.org, unpacked) Inno Setup 6.7.3 in build/inno, and for the second form build/pymupdf-1.28.2 (pip install --no-deps --target build/pymupdf-1.28.2 pymupdf==1.28.2)."""
 import ast, glob, os, re, shutil, subprocess, sys
@@ -80,7 +80,7 @@ def alone():
     sys.path.insert(0, ROOT); import where, zipfile
     n = f"denno-yoshi-{where.VERSION}"; s = to("viewer", ".venv", "Scripts"); lib = os.path.join("viewer", ".venv", "Lib", "site-packages"); keep = re.compile(r"(PySide6|shiboken6|pyside6_|typst|jtypeset|numpy)")
     if not os.path.exists(os.path.join(OTHER, "pymupdf", "_mupdf.pyd")): sys.exit("build/pymupdf-1.28.2 is missing")
-    with zipfile.ZipFile(os.path.join(BUILD, n + ".zip"), "w", zipfile.ZIP_DEFLATED) as z:
+    with zipfile.ZipFile(os.path.join(BUILD, n + "-smart-app-control.zip"), "w", zipfile.ZIP_DEFLATED) as z:
         z.write(os.path.join(s, "pythonw.exe"), f"{n}/インストール.exe"); z.write(os.path.join(HERE, "start", "sitecustomize.py"), f"{n}/start/sitecustomize.py"); z.write(os.path.join(HERE, "setup.py"), f"{n}/app/setup.py")
         for f in ("python311.dll", "vcruntime140.dll", "vcruntime140_1.dll"): z.write(os.path.join(s, f), f"{n}/{f}")
         z.writestr(f"{n}/python311._pth", "\n".join([r"app\viewer\.venv\Scripts\python311.zip", r"app\viewer\.venv\Scripts", "start", "import site"]) + "\n")
